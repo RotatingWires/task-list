@@ -3,6 +3,7 @@ import { $, api, appendActions, archivedLists, archivesBody, archivesDialog, arc
 import { loadTasks, updateViewMenu } from './tasks.js';
 import { clearTaskSelection, selectionMenuCommand } from './bulk.js';
 import { openTransfer } from './transfer.js';
+import { openAutoBackup } from './auto-backup.js';
 import { openFreshStart } from './fresh-start.js';
 import { openSearch } from './search.js';
 import { closeFileMenu } from './ui.js';
@@ -70,8 +71,9 @@ export function renderFileMenu() {
   separator.setAttribute('role', 'separator');
   fileDropdown.append(separator);
 
-  // The same groups and order as the other apps' File menus: everyday commands, Import/Export..., display options,
-  // Log Out, then Fresh Start... apart from everything else because it permanently clears data.
+  // The same groups and order as the other apps' File menus: everyday commands, Import/Export... and Automatic
+  // Backups..., display options, Log Out, then Fresh Start... apart from everything else because it permanently
+  // clears data.
   const separator2 = () => {
     const line = el('div', 'menu-separator');
     line.setAttribute('role', 'separator');
@@ -84,6 +86,7 @@ export function renderFileMenu() {
     selectionMenuCommand(),
     separator2(),
     menuCommand('Import/Export...', openTransfer),
+    menuCommand('Automatic Backups...', openAutoBackup),
     separator2(),
     rowHoverMenuCommand(),
     separator2(),

@@ -4,6 +4,7 @@ and `playwright install firefox`; without Playwright the tests are skipped, so C
 Run: python3 -m unittest discover -s tests -p "test_browser.py"
 """
 
+import tempfile
 import unittest
 
 from server import PASSWORD, Server, build
@@ -110,6 +111,42 @@ class BrowserTests(unittest.TestCase):
         page.click("#viewMenu")
         page.locator('[data-theme-choice="dark"]').click()
         expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+
+    def test_automatic_backups_dialog(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory(prefix="auto-backup-browser-"))
+        page = self.new_page(viewport={"width": 1200, "height": 800})
+        page.click("#fileMenu")
+        page.get_by_role("menuitem", name="Automatic Backups...").click()
+        expect(page.locator("#autoBackupDialog")).to_be_visible()
+        expect(page.locator("#autoBackupStatus")).to_contain_text("Automatic backups are off")
+        expect(page.locator("#autoBackupDayField")).to_be_hidden()
+
+        # Every week shows the day; an empty folder is refused by the server with its reason.
+        page.click("#autoBackupFrequency")
+        page.get_by_role("menuitemradio", name="Every week").click()
+        page.click("#autoBackupDay")
+        page.get_by_role("menuitemradio", name="Friday").click()
+        expect(page.locator("#autoBackupDay")).to_contain_text("Friday")
+        page.check("#autoBackupEnabled")
+        page.click("#autoBackupSave")
+        expect(page.locator("#autoBackupError")).to_contain_text("Enter the folder")
+
+        # Back Up Now saves the settings and makes a backup straight away.
+        page.fill("#autoBackupFolder", folder)
+        page.fill("#autoBackupKeep", "5")
+        page.click("#autoBackupRun")
+        expect(page.locator("#autoBackupStatus")).to_contain_text("Last backup: tasklist-backup-")
+        expect(page.locator("#autoBackupStatus")).to_contain_text("Next backup:")
+        page.click("#autoBackupSave")
+        expect(page.locator("#autoBackupDialog")).not_to_be_visible()
+        expect(page.locator("#statusText")).to_contain_text("Automatic backups saved")
+
+        page.click("#fileMenu")
+        page.get_by_role("menuitem", name="Automatic Backups...").click()
+        expect(page.locator("#autoBackupDay")).to_contain_text("Friday")
+        expect(page.locator("#autoBackupFolder")).to_have_value(folder)
+        page.click("#autoBackupCancel")
+        expect(page.locator("#autoBackupDialog")).not_to_be_visible()
 
     def test_phone_width_has_no_sideways_scroll(self):
         page = self.new_page(viewport={"width": 390, "height": 800})

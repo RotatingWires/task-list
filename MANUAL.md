@@ -1,9 +1,9 @@
 > [!WARNING]
 > This project is fully vibecoded, probably inefficient, but it does what I wanted lol
 
-# TaskList v1.8.7
+# TaskList v1.9.0
 
-TaskList is a small self-hosted task manager with recursive subtasks, multiple lists, search, ZIP backup/restore, Markdown import, archives, Universal-ID deep links, milestone celebrations, a Windows 95-style interface, persistent Light/Dark themes, authentication, PWA support, and an append-only task-state event log.
+TaskList is a small self-hosted task manager with recursive subtasks, multiple lists, search, ZIP backup/restore, scheduled automatic backups, Markdown import, archives, Universal-ID deep links, milestone celebrations, a Windows 95-style interface, persistent Light/Dark themes, authentication, PWA support, and an append-only task-state event log.
 
 It runs as an ASP.NET Core server with a plain HTML/CSS/JavaScript frontend. There is no Node.js build step or frontend framework.
 
@@ -26,6 +26,7 @@ It runs as an ASP.NET Core server with a plain HTML/CSS/JavaScript frontend. The
 - [Deep links](#deep-links)
 - [Keyboard behavior](#keyboard-behavior)
 - [Import and export](#import-and-export)
+- [Automatic backups](#automatic-backups)
 - [Fresh Start](#fresh-start)
 - [HTTP API](#http-api)
 - [Home screen and PWA](#home-screen-and-pwa)
@@ -62,6 +63,7 @@ src/
   Program.cs           startup, middleware, sign-in endpoints, and API routes
   Store.cs             SQLite schema, migrations, event-log triggers, connections, and list/task queries (like SpendTracker's and NewsReview's)
   Transfer.cs          authenticated ZIP exports/restores, validation, recovery snapshots and ID preservation
+  AutoBackup.cs        File > Automatic Backups...: schedule, saving ZIPs to a server folder, keeping the newest (the same in TaskList, NewsReview, and SpendTracker)
   Onboarding.cs        first-run backup reminder state and authenticated acknowledgement
   MilestoneNotifications.cs
                        pending milestone queue, counter triggers, schema migration, and consume API
@@ -80,6 +82,7 @@ data/                  runtime/private data
   auth.json            salted password hash
   keys/                sign-in cookie keys, encrypted (DPAPI on Windows, a systemd credential on Linux)
   backups/             private recovery ZIPs created before full restores
+  auto-backup.json     automatic backup schedule, folder, and last result
   import-reminder.pending
                        first-run reminder marker, removed when acknowledged or a ZIP is restored
   siri-api.json        optional local runtime data
@@ -92,6 +95,7 @@ wwwroot/
   tasks.js             task rendering, actions, edit/subtask/move and Task Information metrics
   bulk.js              persistent selection mode, bulk toolbar, confirmations and execution
   transfer.js          Import/Export dialog, downloads, ZIP restore and Markdown upload
+  auto-backup.js       Automatic Backups dialog: schedule, folder, number kept, and Back Up Now
   fresh-start.js       Fresh Start dialog: stored-data summary, choices, confirmation, and refresh
   lists.js             list selection, creation, management, archives
   search.js            keyword/date-time search and Search list filtering
@@ -433,6 +437,24 @@ Source reference: https://community.obsidian.md/plugins/obsidian-tasks-plugin
 
 `➕ YYYY-MM-DD` becomes Created and `✅ YYYY-MM-DD` becomes Completed. Missing source dates are stored as `Unknown` where applicable. Imported items use `Unknown` for Last updated when the source has no update timestamp.
 
+## Automatic backups
+
+**File > Automatic Backups...**, right after Import/Export..., saves the same ZIP as Download Backup, under the same `tasklist-backup-YYYYMMDD-HHMMSS.zip` name, to a folder on the computer running TaskList. NewsReview and SpendTracker have the same dialog.
+
+| Setting | Meaning |
+| --- | --- |
+| Save a backup automatically | Turns the schedule on or off. Back Up Now works either way. |
+| Frequency | Every hour, every day, or every week. Every week also asks for the day. |
+| Time | When the backup runs, on the server's clock (the dialog names its time zone). Every hour uses only the minutes: 02:15 means a quarter past each hour. |
+| Folder on the server | A full path such as `D:\Backups\TaskList`, `\\nas\backups\TaskList`, or `/srv/backups/tasklist`. TaskList creates it if needed. A network share works when the account TaskList runs as can write to it. |
+| Backups to keep | After each backup, all but this many of the newest `tasklist-backup-YYYYMMDD-HHMMSS.zip` files in the folder are deleted. 0 keeps every one. Files with any other name are never touched, so keep other things in the folder if you like. |
+
+**Save** checks that TaskList can write to the folder, and refuses with the reason if it cannot, so a wrong path shows up now rather than at the first scheduled backup. **Back Up Now** saves the settings shown and makes a backup straight away, which is a quick way to test them. Below the settings the dialog shows the last backup's file and time, the next scheduled time, and the last error, if any.
+
+A backup is written under a temporary `.partial` name and renamed when complete, so the folder never holds a half-written ZIP under a real name. If TaskList was stopped when a backup was due, it makes one as soon as it starts again, then carries on with the schedule. A failed backup is logged to `logs/console.log` and shown in the dialog, and the next try is at the next scheduled time.
+
+The settings and the last result are kept in `data/auto-backup.json`. Backups never include it, so restoring a backup on another computer does not start saving into this computer's folder. Like downloaded backups, these ZIPs are unencrypted and hold all your tasks, so choose a folder only you can read.
+
 ## Fresh Start
 
 **File > Fresh Start...**, at the bottom of the File menu below Log Out so it is kept apart from everyday commands, clears only what you choose and then compacts the database so the space goes back to the disk. It works like NewsReview's Fresh start and uses the same dialog size, frame, title bar with a close button, footer, and **Reset Selected Data** button, with Win95 check boxes like SpendTracker's: tick the items to clear, type `RESET SELECTED`, and choose **Reset Selected Data**. Each choice shows how much it holds (tasks, lists, history events, or backup files and size), and the dialog shows the current database size. History of deleted tasks and pre-restore recovery backups are ticked to start with; nothing that removes a current task is.
@@ -511,6 +533,9 @@ Creation Location headers identify the created resource path; there are no stand
 | GET | `/api/backup` | None. | Downloads `application/zip` with a timestamped filename in Content-Disposition. Contains `tasklist.db` and `manifest.json`; uses a consistent online database snapshot. Cache-Control is no-store. |
 | POST | `/api/restore` | Raw TaskList export ZIP; `Content-Type: application/zip`. | Validates the backup, saves a private recovery ZIP and replaces lists/tasks/history atomically, keeping current schema/triggers and monotonic ID allocations. Returns `{restored: true, totals, recoveryBackup}`; `totals` has `lists`, `archivedLists`, `tasks`, `subtasks`, `events`, and `recoveryBackup` is the saved filename under `data/backups/`. Clears a pending first-run reminder after success. See Import and export for format/size limits and restore behavior. |
 | GET | `/api/onboarding` | None. | `{importReminderPending}`: whether this fresh server database still has its backup reminder pending. Cache-Control is no-store. |
+| GET | `/api/auto-backup` | None. | `{enabled, frequency, time, day, folder, keep, lastAttemptAt, lastSuccessAt, lastFile, lastError, nextRunAt, timeZone}`. `frequency` is `hourly`, `daily`, or `weekly`; `day` is 0 (Sunday) to 6; `nextRunAt` is null while the schedule is off. |
+| PUT | `/api/auto-backup` | `{enabled, frequency, time, day, folder, keep}`, all required; `time` is `HH:MM`, `keep` 0 to 1000. | Checks the folder is a full path the server can write to, saves the settings, and returns the same object as GET. 400 with `{error}` for an invalid setting or folder. See Automatic backups. |
+| POST | `/api/auto-backup/run` | None. | Makes a backup in the saved folder now and returns the same object as GET. 500 with `{error}` when it cannot be saved. |
 | POST | `/api/onboarding/acknowledge` | None. | Dismisses the backup reminder for this server. Returns 204; repeated acknowledgements are safe. Only reminder state changes. |
 | GET | `/api/fresh-start` | None. | What Fresh start could clear: `{finishedTasks, archivedLists, archivedListTasks, lists, tasks, deletedTaskEvents, events, recoveryBackups, recoveryBackupBytes, databaseBytes}`. |
 | POST | `/api/fresh-start` | `{confirmation: "RESET SELECTED", selections}`; `selections` maps any of `finishedTasks`, `archivedLists`, `everything`, `deletedTaskHistory`, `allHistory`, `recoveryBackups` to true/false, with at least one true. | Clears the selected data and compacts the database. Returns `{removedTasks, removedLists, removedEvents, removedBackups, freedBytes, compacted, warning}`; `warning` is null unless compaction or a backup deletion failed. 400 for a missing confirmation or unknown option, 409 while the database is busy. See Fresh start. |
@@ -541,6 +566,7 @@ TaskList is a single-user application.
 - Use HTTPS when the application crosses an untrusted network.
 - Prefer LAN/VPN/private reverse-proxy access when possible.
 - Keep `data/`, database copies, and auth files private.
+- Automatic backups are unencrypted ZIPs of all your data, like downloaded backups; save them to a folder only you can read. Anyone signed in can choose that folder, and TaskList only ever writes and deletes `tasklist-backup-YYYYMMDD-HHMMSS.zip` files (and its own `.partial` and write-test files) there.
 - The setup/login rate limiter permits 5 attempts per source IP per minute.
 
 ## Troubleshooting
@@ -565,6 +591,10 @@ Sign-in keys live in `data/keys/` (the startup log names it). Copy `data/keys/` 
 
 The database was written by a newer TaskList. Update TaskList; it leaves the file untouched until then.
 
+### Automatic backups say "cannot write" or fail
+
+TaskList saves backups as the account it runs as, not the account you sign in to the browser with. A Task Scheduler task or service account may not be able to reach a mapped drive letter (mapped drives belong to one sign-in) or a network share. Use the share's full `\\server\share\folder` path and give that account write access, then choose **Back Up Now** to test. The last error is shown in the dialog and logged in `logs/console.log`.
+
 ### Other devices can't reach TaskList
 
 It listens on loopback only (`http://127.0.0.1:8711`) unless started with `--urls`, for example `--urls "http://0.0.0.0:8711"`, or `ASPNETCORE_URLS`.
@@ -575,7 +605,7 @@ TaskList does not turn on WAL for UNC paths or drives Windows reports as Network
 
 ## Development checks
 
-Run `dotnet build` and then `python3 -m unittest discover -s tests -v` for SQL integrity tests and `node tests/frontend.test.cjs` for frontend tests. SQL fixtures execute the schema, triggers, and operation SQL from the C# source against disposable databases. Cases cover moves, renames, status changes, imports, deletion, restore/rollback, IDs, counters, and 1,200 seeded mixed operations. `tests/test_fresh_start.py` starts the built TaskList against a throwaway data folder and checks every Fresh start choice: validation, open trees kept, Deleted events, history clears surviving a restart with unchanged milestone counters, the Stats history revision, recovery-backup removal, compaction, and IDs never being reused; it is skipped until TaskList has been built. JavaScript tests exercise the actual selection/bulk-action and milestone-check code with DOM fixtures. Python and Node are test tools, not TaskList runtime dependencies.
+Run `dotnet build` and then `python3 -m unittest discover -s tests -v` for SQL integrity tests and `node tests/frontend.test.cjs` for frontend tests. SQL fixtures execute the schema, triggers, and operation SQL from the C# source against disposable databases. Cases cover moves, renames, status changes, imports, deletion, restore/rollback, IDs, counters, and 1,200 seeded mixed operations. `tests/test_auto_backup.py` (the same file in SpendTracker) checks Automatic Backups against the real server: refused settings, Back Up Now writing the Download Backup ZIP and keeping only the newest, a missing folder, a backup missed while stopped, and the shared file name. `tests/test_fresh_start.py` starts the built TaskList against a throwaway data folder and checks every Fresh start choice: validation, open trees kept, Deleted events, history clears surviving a restart with unchanged milestone counters, the Stats history revision, recovery-backup removal, compaction, and IDs never being reused; it is skipped until TaskList has been built. JavaScript tests exercise the actual selection/bulk-action and milestone-check code with DOM fixtures. Python and Node are test tools, not TaskList runtime dependencies.
 
 `tests/server.py` (the same file in TaskList, TaskList Stats, and SpendTracker) builds the app and starts the real server on a temporary data folder; `tests/test_sign_in.py` (also the same in all three) checks first-run setup, login, logout, and the saved password file. `tests/test_api.py` runs lists, tasks, subtasks, and error replies against that server.
 
@@ -585,7 +615,12 @@ GitHub Actions (`.github/workflows/tests.yml`) builds TaskList and runs the Pyth
 
 ## Release notes
 
-Current release: **v1.8.7**.
+Current release: **v1.9.0**.
+
+### v1.9.0
+
+- New **File > Automatic Backups...**: save the Download Backup ZIP to a folder on the server every hour, day, or week, keeping the newest few. A backup missed while TaskList was stopped is made when it starts. The same dialog is in NewsReview and SpendTracker.
+- Download Backup and automatic backups share one file name, `tasklist-backup-YYYYMMDD-HHMMSS.zip`.
 
 ### v1.8.7
 

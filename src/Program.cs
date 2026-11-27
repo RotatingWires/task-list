@@ -223,6 +223,9 @@ app.MapPost("/api/auth/logout", async (HttpContext context) =>
 var api = app.MapGroup("/api").RequireAuthorization();
 MilestoneNotifications.MapEndpoints(api, connectionString);
 Transfer.MapEndpoints(api, connectionString, dataDir, app.Logger);
+var autoBackup = new AutoBackup(Path.Combine(dataDir, "auto-backup.json"), Transfer.FilePrefix,
+    (path, cancellationToken) => Transfer.SaveArchive(connectionString, path, app.Logger, cancellationToken), app.Logger);
+autoBackup.MapEndpoints(api);
 FreshStart.MapEndpoints(api, connectionString, dataDir, app.Logger);
 api.MapGet("/onboarding", () => Results.Ok(new { importReminderPending = Onboarding.Pending(dataDir) }));
 api.MapPost("/onboarding/acknowledge", () =>
@@ -576,6 +579,7 @@ api.MapPost("/lists/{listId:long}/import/markdown", async (long listId, HttpRequ
 // An unknown API address answers 404 like NewsReview, instead of the page or 405.
 app.MapFallback("/api/{**path}", () => Results.Json(new { error = "Not found" }, statusCode: StatusCodes.Status404NotFound)).RequireAuthorization();
 app.MapFallbackToFile("index.html").RequireAuthorization();
+_ = autoBackup.RunSchedule(app.Lifetime.ApplicationStopping);
 app.Run();
 
 // Signing in from the home page goes to plain /login.html, like NewsReview; only a deep link keeps a ReturnUrl.

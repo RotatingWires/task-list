@@ -12,6 +12,7 @@ static class Transfer
     private const long MaxDatabaseBytes = 1024L * 1024 * 1024;
     private const int MaxManifestBytes = 16 * 1024;
     private const string Format = "tasklist-backup";
+    public const string FilePrefix = "tasklist-backup-";
     private static readonly string AppVersion = typeof(Transfer).Assembly.GetName().Version!.ToString(3);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private static readonly TableSpec[] Tables =
@@ -40,8 +41,7 @@ static class Transfer
             var path = Path.Combine(workDir, "export.zip");
             await CreateArchive(connectionString, path, workDir, context.RequestAborted);
             context.Response.Headers.CacheControl = "no-store";
-            await Results.File(path, "application/zip", $"tasklist-backup-{DateTimeOffset.Now:yyyyMMdd-HHmmss}.zip")
-                .ExecuteAsync(context);
+            await Results.File(path, "application/zip", AutoBackup.FileName(FilePrefix)).ExecuteAsync(context);
         }
         catch (SqliteException error) when (!context.Response.HasStarted)
         {
@@ -157,6 +157,14 @@ static class Transfer
             await Results.Json(new { error = busy ? "TaskList is busy. Try restoring again." : "Backup database is invalid or incompatible. Current data was not replaced." },
                 statusCode: busy ? 409 : 400).ExecuteAsync(context);
         }
+        finally { DeleteWorkDirectory(workDir, logger); }
+    }
+
+    /// <summary>The Download Backup ZIP, written to a file on the server for File > Automatic Backups....</summary>
+    public static async Task SaveArchive(string connectionString, string zipPath, ILogger logger, CancellationToken cancellationToken)
+    {
+        var workDir = CreateWorkDirectory();
+        try { await CreateArchive(connectionString, zipPath, workDir, cancellationToken); }
         finally { DeleteWorkDirectory(workDir, logger); }
     }
 

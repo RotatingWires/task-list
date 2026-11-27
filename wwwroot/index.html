@@ -119,6 +119,47 @@
     </form>
   </dialog>
 
+  <dialog id="autoBackupDialog" class="retro-dialog scroll-dialog auto-backup-dialog" aria-labelledby="autoBackupTitle">
+    <form method="dialog" id="autoBackupForm" class="dialog-form">
+      <div class="dialog-title" id="autoBackupTitle">Automatic Backups</div>
+      <div class="dialog-body auto-backup-body">
+        <label class="auto-backup-check"><input type="checkbox" class="retro-check" id="autoBackupEnabled"> <span>Save a backup automatically</span></label>
+        <div class="auto-backup-schedule">
+          <div>
+            <span class="field-label" id="autoBackupFrequencyLabel">Frequency</span>
+            <div class="menu-wrap">
+              <button type="button" id="autoBackupFrequency" class="retro-select" aria-haspopup="menu" aria-expanded="false" aria-labelledby="autoBackupFrequencyLabel autoBackupFrequencyText"><span id="autoBackupFrequencyText"></span><span class="select-arrow" aria-hidden="true">▼</span></button>
+              <div class="menu-dropdown" role="menu" hidden></div>
+            </div>
+          </div>
+          <div id="autoBackupDayField">
+            <span class="field-label" id="autoBackupDayLabel">Day</span>
+            <div class="menu-wrap">
+              <button type="button" id="autoBackupDay" class="retro-select" aria-haspopup="menu" aria-expanded="false" aria-labelledby="autoBackupDayLabel autoBackupDayText"><span id="autoBackupDayText"></span><span class="select-arrow" aria-hidden="true">▼</span></button>
+              <div class="menu-dropdown" role="menu" hidden></div>
+            </div>
+          </div>
+          <div>
+            <label for="autoBackupTime" id="autoBackupTimeLabel">Time</label>
+            <input type="time" id="autoBackupTime" required>
+          </div>
+        </div>
+        <label for="autoBackupFolder">Folder on the server</label>
+        <input id="autoBackupFolder" maxlength="1000" autocomplete="off" spellcheck="false" placeholder="D:\Backups\TaskList">
+        <label for="autoBackupKeep">Backups to keep (0 keeps all)</label>
+        <input type="number" id="autoBackupKeep" min="0" max="1000" step="1" required>
+        <p id="autoBackupStatus" class="auto-backup-status" aria-live="polite"></p>
+        <div id="autoBackupError" class="login-error" role="alert"></div>
+        <p class="auto-backup-note">Each backup is the same ZIP as Download Backup, named tasklist-backup-YYYYMMDD-HHMMSS.zip. The folder is on the computer running TaskList; a network share works when TaskList's account can write to it. Times use the server's clock<span id="autoBackupTimeZone"></span>. Only the newest backups are kept: older files with that name pattern are deleted, and other files in the folder are left alone. A backup missed while TaskList was stopped is made when it starts again.</p>
+      </div>
+      <div class="dialog-buttons">
+        <button type="button" id="autoBackupRun" class="dialog-extra">Back Up Now</button>
+        <button type="button" id="autoBackupCancel" data-close="autoBackupDialog">Cancel</button>
+        <button type="submit" id="autoBackupSave">Save</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="freshStartDialog" class="fresh-start-dialog" aria-labelledby="freshStartTitle">
     <form method="dialog" class="fresh-start-layout">
       <div class="fresh-start-heading"><h2 id="freshStartTitle">Fresh Start</h2></div>
@@ -285,7 +326,7 @@
       <div class="dialog-title">About TaskList</div>
       <div class="dialog-body">
           <p>A self-hosted task list. Keep tasks and nested subtasks in separate lists, archive lists you are done with, and search everything you have recorded. TaskList records every task change, which TaskList Stats turns into statistics.</p>
-          <p><strong>Tips:</strong> use File &gt; Select... to change several tasks at once, and File &gt; Import/Export... to back up everything but your password. Tasks with dates of "Unknown" were imported from another application and have no date information. MANUAL.md has the full guide.</p>
+          <p><strong>Tips:</strong> use File &gt; Select... to change several tasks at once, File &gt; Import/Export... to back up everything but your password, and File &gt; Automatic Backups... to save a backup on a schedule. Tasks with dates of "Unknown" were imported from another application and have no date information. MANUAL.md has the full guide.</p>
           <div>about.lehighradio.com<br><span id="aboutVersion">TaskList</span></div>
       </div>
       <div class="dialog-buttons"><button type="button" id="closeAbout" data-close="aboutDialog">OK</button></div>
@@ -311,6 +352,7 @@
   <script type="module" src="/tasks.js"></script>
   <script type="module" src="/bulk.js"></script>
   <script type="module" src="/transfer.js"></script>
+  <script type="module" src="/auto-backup.js"></script>
   <script type="module" src="/fresh-start.js"></script>
   <script type="module" src="/lists.js"></script>
   <script type="module" src="/search.js"></script>

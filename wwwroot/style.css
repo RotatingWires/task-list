@@ -260,6 +260,8 @@ input.task-selection-check { margin: 0 8px 0 0; vertical-align: middle; }
 
 input[type="text"],
 input[type="password"],
+input[type="time"],
+input[type="number"],
 input:not([type]),
 textarea,
 select {
@@ -436,6 +438,17 @@ button:active {
 .transfer-body p,
 .first-run-body p { margin: 0; }
 .first-run-dialog { font-size: 16px; }
+.auto-backup-dialog { width: min(520px, calc(100vw - 24px)); }
+.auto-backup-body { line-height: 1.4; }
+.auto-backup-body p { margin: 0; }
+.auto-backup-check { display: flex; align-items: center; gap: 6px; }
+.auto-backup-schedule { display: flex; flex-wrap: wrap; gap: 10px; }
+.auto-backup-schedule > div { display: grid; gap: 4px; flex: 1 1 140px; }
+.auto-backup-schedule > div[hidden] { display: none; }
+.auto-backup-schedule .retro-select { min-width: 0; }
+.auto-backup-status { font-weight: 700; overflow-wrap: anywhere; }
+.auto-backup-note { color: var(--muted-strong); font-size: 12px; }
+.dialog-buttons > .dialog-extra { margin-right: auto; }
 /* Fresh Start copies NewsReview's Fresh start dialog: size, frame, title bar, footer, and Win95 check boxes. */
 .fresh-start-dialog {
   width: min(620px, calc(100vw - 24px));
