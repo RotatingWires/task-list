@@ -445,7 +445,38 @@ button:active {
 .auto-backup-schedule { display: flex; flex-wrap: wrap; gap: 10px; }
 .auto-backup-schedule > div { display: grid; gap: 4px; flex: 1 1 140px; }
 .auto-backup-schedule > div[hidden] { display: none; }
-.auto-backup-schedule .retro-select { min-width: 0; }
+/* Win95 combo boxes: a sunken field like the Time box beside them, with a raised arrow button that presses in. */
+.auto-backup-schedule .retro-select {
+  min-width: 0;
+  padding: 2px 2px 2px 7px;
+  align-items: stretch;
+  background: var(--surface);
+  border-top-color: var(--dark-edge);
+  border-left-color: var(--dark-edge);
+  border-right-color: var(--light-edge);
+  border-bottom-color: var(--light-edge);
+  box-shadow: none;
+}
+.auto-backup-schedule .retro-select > span:first-child { align-self: center; }
+.auto-backup-schedule .select-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  min-height: 26px;
+  background: var(--face);
+  border-top: 2px solid var(--light-edge);
+  border-left: 2px solid var(--light-edge);
+  border-right: 2px solid var(--dark-edge);
+  border-bottom: 2px solid var(--dark-edge);
+}
+.auto-backup-schedule .retro-select[aria-expanded="true"] .select-arrow,
+.auto-backup-schedule .retro-select:active .select-arrow {
+  border-top-color: var(--dark-edge);
+  border-left-color: var(--dark-edge);
+  border-right-color: var(--light-edge);
+  border-bottom-color: var(--light-edge);
+}
 .auto-backup-status { font-weight: 700; overflow-wrap: anywhere; }
 .auto-backup-note { color: var(--muted-strong); font-size: 12px; }
 .dialog-buttons > .dialog-extra { margin-right: auto; }
