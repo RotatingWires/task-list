@@ -477,8 +477,10 @@ button:active {
   border-right-color: var(--light-edge);
   border-bottom-color: var(--light-edge);
 }
-.auto-backup-status { font-weight: 700; overflow-wrap: anywhere; }
-.auto-backup-note { color: var(--muted-strong); font-size: 12px; }
+.auto-backup-note { color: var(--muted-strong); font-size: 12px; margin-top: 4px; }
+.auto-backup-status { margin-top: 4px; font-weight: 700; white-space: pre-line; overflow-wrap: anywhere; }
+.auto-backup-error { color: var(--error); font-weight: 700; }
+.auto-backup-error:empty { display: none; }
 .dialog-buttons > .dialog-extra { margin-right: auto; }
 /* Fresh Start copies NewsReview's Fresh start dialog: size, frame, title bar, footer, and Win95 check boxes. */
 .fresh-start-dialog {

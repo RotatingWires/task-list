@@ -148,9 +148,9 @@
         <input id="autoBackupFolder" maxlength="1000" autocomplete="off" spellcheck="false" placeholder="D:\Backups\TaskList">
         <label for="autoBackupKeep">Backups to keep (0 keeps all)</label>
         <input type="number" id="autoBackupKeep" min="0" max="1000" step="1" required>
-        <p id="autoBackupStatus" class="auto-backup-status" aria-live="polite"></p>
-        <div id="autoBackupError" class="login-error" role="alert"></div>
         <p class="auto-backup-note">Each backup is the same ZIP as Download Backup, named tasklist-backup-YYYYMMDD-HHMMSS.zip. The folder is on the computer running TaskList; a network share works when TaskList's account can write to it. Times use the server's clock<span id="autoBackupTimeZone"></span>. Only the newest backups are kept: older files with that name pattern are deleted, and other files in the folder are left alone. A backup missed while TaskList was stopped is made when it starts again.</p>
+        <p id="autoBackupStatus" class="auto-backup-status" aria-live="polite"></p>
+        <div id="autoBackupError" class="auto-backup-error" role="alert"></div>
       </div>
       <div class="dialog-buttons">
         <button type="button" id="autoBackupRun" class="dialog-extra">Back Up Now</button>

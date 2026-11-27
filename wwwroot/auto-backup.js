@@ -94,7 +94,7 @@ function showState(state) {
   else lines.push('No automatic backup has been saved yet.');
   if (state.nextRunAt) lines.push(`Next backup: ${formatTime(state.nextRunAt)}.`);
   else lines.push('Automatic backups are off.');
-  statusLine.textContent = lines.join(' ');
+  statusLine.textContent = lines.join('\n');
   errorLine.textContent = state.lastError ?? '';
 }
 
