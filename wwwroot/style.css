@@ -477,7 +477,10 @@ button:active {
   border-right-color: var(--light-edge);
   border-bottom-color: var(--light-edge);
 }
-.auto-backup-note { color: var(--muted-strong); font-size: 12px; margin-top: 4px; }
+.auto-backup-note { color: var(--muted); font-size: 12px; margin-top: 4px; }
+/* Title, footer line, and spacing as in NewsReview's Automatic Backups, so the dialog looks the same in every app. */
+#autoBackupDialog .dialog-title { font-size: 15px; }
+#autoBackupDialog .dialog-buttons { gap: 8px; padding: 10px 12px; border-top: 1px solid var(--shadow); }
 .auto-backup-status { margin-top: 4px; font-weight: 700; white-space: pre-line; overflow-wrap: anywhere; }
 .auto-backup-error { color: var(--error); font-weight: 700; }
 .auto-backup-error:empty { display: none; }

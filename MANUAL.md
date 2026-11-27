@@ -1,7 +1,7 @@
 > [!WARNING]
 > This project is fully vibecoded, probably inefficient, but it does what I wanted lol
 
-# TaskList v1.9.2
+# TaskList v1.9.3
 
 TaskList is a small self-hosted task manager with recursive subtasks, multiple lists, search, ZIP backup/restore, scheduled automatic backups, Markdown import, archives, Universal-ID deep links, milestone celebrations, a Windows 95-style interface, persistent Light/Dark themes, authentication, PWA support, and an append-only task-state event log.
 
@@ -615,7 +615,11 @@ GitHub Actions (`.github/workflows/tests.yml`) builds TaskList and runs the Pyth
 
 ## Release notes
 
-Current release: **v1.9.2**.
+Current release: **v1.9.3**.
+
+### v1.9.3
+
+- The Automatic Backups dialog looks like NewsReview's: Frequency, Day, and Time no longer overlap in SpendTracker when Every week is chosen, and TaskList and SpendTracker use NewsReview's title size, the line above the buttons, and its lighter explanation text.
 
 ### v1.9.2
 
