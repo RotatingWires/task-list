@@ -480,14 +480,77 @@ The server enforces the same text limits as the page, like SpendTracker: task an
 
 All `/api/` endpoints require the `TaskList.Auth` cookie except auth status, initial password setup and login. The cookie is HttpOnly and SameSite=Strict, lasts 30 days, and uses sliding expiration. Setup/login share a limit of 5 attempts per source IP per minute. API writes apply immediately: holds and confirmation dialogs are browser UI behavior rather than requirements enforced on direct API requests.
 
+The examples after each table use `curl` against the default address, with a cookie jar file that holds the sign-in cookie between commands. Set these once in the shell:
+
+```bash
+TL=http://127.0.0.1:8711
+JAR=tasklist.cookies
+```
+
+Examples show the real responses from a test server, pretty-printed, with the HTTP status on the first line where it is not 200. Times and IDs will differ on your server.
+
 ### Authentication
 
 | Method | Endpoint | Request | Result |
 | --- | --- | --- | --- |
-| GET | `/api/auth/status` | None; public. | `{configured, authenticated}` reports whether a password exists and whether this request is logged in. |
+| GET | `/api/auth/status` | None; public. | `{version, configured, authenticated}`: the TaskList version, whether a password exists, and whether this request is logged in. |
 | POST | `/api/auth/setup` | Public JSON: `setupToken`, `password`, `confirmPassword`. | Validates the console setup token, minimum 8-character password and confirmation; saves the password hash and sets the auth cookie. Returns `{authenticated: true}`. Available only before a password exists. |
 | POST | `/api/auth/login` | Public JSON: `password`. | Checks the configured password and sets the auth cookie. Returns `{authenticated: true}`. |
 | POST | `/api/auth/logout` | None; authenticated. | Clears this client's auth cookie. Returns 204 with no body. |
+
+#### Authentication examples
+
+Check whether TaskList has a password yet:
+
+```bash
+curl -s $TL/api/auth/status
+```
+
+```json
+{
+  "version": "1.9.3",
+  "configured": false,
+  "authenticated": false
+}
+```
+
+Create the password on a new server, using the setup token printed in the server console. `-c` saves the sign-in cookie to the jar:
+
+```bash
+curl -s -c $JAR -X POST $TL/api/auth/setup \
+  -H 'Content-Type: application/json' \
+  -d '{"setupToken":"DD58-A38E-3662-A227","password":"correct horse battery","confirmPassword":"correct horse battery"}'
+```
+
+```json
+{
+  "authenticated": true
+}
+```
+
+Sign in on a server that already has a password:
+
+```bash
+curl -s -c $JAR -X POST $TL/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"password":"correct horse battery"}'
+```
+
+```json
+{
+  "authenticated": true
+}
+```
+
+A wrong password returns `401 Unauthorized` with an empty body. A sixth attempt within a minute returns `429 Too Many Requests`.
+
+Sign out (returns `204 No Content`):
+
+```bash
+curl -s -b $JAR -c $JAR -X POST $TL/api/auth/logout
+```
+
+Any other `/api/` request without the cookie returns `401 Unauthorized` with an empty body.
 
 ### Lists
 
@@ -503,6 +566,105 @@ List responses contain `id`, `name`, `description`, `createdAt`, `taskCount` (ro
 | POST | `/api/lists/{id}/restore` | None. | Makes an archived list active and returns its list object. Already active is a successful no-op. This restores an archived list, not a ZIP backup. |
 | DELETE | `/api/lists/{id}` | None. | Deletes the list and every task/subtask, records Deleted events and saves its last name for history. Returns 204. Existing recorded history and the lifetime ID ledger remain. Rejects deleting the only active list. |
 
+#### List examples
+
+Get the active lists:
+
+```bash
+curl -s -b $JAR $TL/api/lists
+```
+
+```json
+[
+  {
+    "id": 1,
+    "name": "Tasks",
+    "description": "",
+    "createdAt": "2026-12-05T01:16:03.4771034+00:00",
+    "taskCount": 0,
+    "archived": false
+  }
+]
+```
+
+Create a list:
+
+```bash
+curl -s -b $JAR -X POST $TL/api/lists \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Groceries","description":"Weekly shop"}'
+```
+
+```
+201 Created
+Location: /api/lists/2
+
+{
+  "id": 2,
+  "name": "Groceries",
+  "description": "Weekly shop",
+  "createdAt": "2026-12-05T01:16:40.5503590+00:00",
+  "taskCount": 0,
+  "archived": false
+}
+```
+
+Names are unique without regard to case, so creating `groceries` now fails:
+
+```
+400 Bad Request
+
+{
+  "error": "A list with that name already exists."
+}
+```
+
+Change only the description (the name is kept because it is left out):
+
+```bash
+curl -s -b $JAR -X PATCH $TL/api/lists/2 \
+  -H 'Content-Type: application/json' \
+  -d '{"description":"Weekly shop, Saturdays"}'
+```
+
+```json
+{
+  "id": 2,
+  "name": "Groceries",
+  "description": "Weekly shop, Saturdays",
+  "createdAt": "2026-12-05T01:16:40.5503590+00:00",
+  "taskCount": 0,
+  "archived": false
+}
+```
+
+Archive a list, see the archived lists, and make it active again. Each call returns the list object with `archived` set to match:
+
+```bash
+curl -s -b $JAR -X POST $TL/api/lists/2/archive
+curl -s -b $JAR $TL/api/lists/archives
+curl -s -b $JAR -X POST $TL/api/lists/2/restore
+```
+
+```json
+[
+  {
+    "id": 2,
+    "name": "Groceries",
+    "description": "Weekly shop, Saturdays",
+    "createdAt": "2026-12-05T01:16:40.5503590+00:00",
+    "taskCount": 1,
+    "archived": true
+  }
+]
+```
+
+Delete a list and all of its tasks (returns `204 No Content`):
+
+```bash
+curl -s -b $JAR -X DELETE $TL/api/lists/3
+```
+
 ### Tasks and subtasks
 
 Item responses contain `universalId`, `listId`, `displayId`, `parentDisplayId`, `isSubtask`, `title`, `description`, `status`, `createdAt`, `updatedAt`, `completedAt`, `cancelledAt`, `reopenedAt`, and `subtasks`. New entries start Open with server UTC creation times. Titles must be nonempty; descriptions are optional. Status values are Open, Done and Cancelled (case-insensitive on PATCH). Date-only/Unknown import values are returned as stored.
@@ -517,6 +679,223 @@ Item responses contain `universalId`, `listId`, `displayId`, `parentDisplayId`, 
 | DELETE | `/api/lists/{listId}/items/{displayId}` | None. | Deletes that item and all descendants, records Deleted events and preserves existing history/lifetime IDs. Returns 204. |
 | POST | `/api/lists/{listId}/import/markdown` | Raw UTF-8 checklist text; `Content-Type: text/markdown; charset=utf-8`. | Adds roots/subtasks to that list using new IDs and the documented Markdown date/nesting rules. Returns `{imported, tasksImported, subtasksImported}`. Existing entries remain. |
 
+#### Task and subtask examples
+
+Add a task to list 2:
+
+```bash
+curl -s -b $JAR -X POST $TL/api/lists/2/tasks \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Buy milk","description":"2% or whole"}'
+```
+
+```
+201 Created
+Location: /api/lists/2/items/1
+
+{
+  "universalId": 1,
+  "listId": 2,
+  "displayId": "1",
+  "parentDisplayId": null,
+  "isSubtask": false,
+  "title": "Buy milk",
+  "description": "2% or whole",
+  "status": "Open",
+  "createdAt": "2026-12-05T01:16:40.5851426+00:00",
+  "updatedAt": null,
+  "completedAt": null,
+  "cancelledAt": null,
+  "reopenedAt": null,
+  "subtasks": []
+}
+```
+
+Add a subtask under task 2, then a subtask under that subtask. The new item's visible ID is in `displayId` (`2.1`, then `2.1.1`):
+
+```bash
+curl -s -b $JAR -X POST $TL/api/lists/2/items/2/subtasks \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Pick three dinners"}'
+
+curl -s -b $JAR -X POST $TL/api/lists/2/items/2.1/subtasks \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Check the freezer"}'
+```
+
+```
+201 Created
+Location: /api/lists/2/items/2.1.1
+
+{
+  "universalId": 4,
+  "listId": 2,
+  "displayId": "2.1.1",
+  "parentDisplayId": "2.1",
+  "isSubtask": true,
+  "title": "Check the freezer",
+  "description": "",
+  "status": "Open",
+  "createdAt": "2026-12-05T01:16:40.6224567+00:00",
+  "updatedAt": null,
+  "completedAt": null,
+  "cancelledAt": null,
+  "reopenedAt": null,
+  "subtasks": []
+}
+```
+
+Mark task 1 Done. Use `"Open"` to reopen it or `"Cancelled"` to cancel it; `title` and `description` can be changed in the same request:
+
+```bash
+curl -s -b $JAR -X PATCH $TL/api/lists/2/items/1 \
+  -H 'Content-Type: application/json' \
+  -d '{"status":"Done"}'
+```
+
+```json
+{
+  "universalId": 1,
+  "listId": 2,
+  "displayId": "1",
+  "parentDisplayId": null,
+  "isSubtask": false,
+  "title": "Buy milk",
+  "description": "2% or whole",
+  "status": "Done",
+  "createdAt": "2026-12-05T01:16:40.5851426+00:00",
+  "updatedAt": "2026-12-05T01:16:40.6361863+00:00",
+  "completedAt": "2026-12-05T01:16:40.6361863+00:00",
+  "cancelledAt": null,
+  "reopenedAt": null,
+  "subtasks": []
+}
+```
+
+Get every task in the list as trees (newest root first):
+
+```bash
+curl -s -b $JAR $TL/api/lists/2/tasks
+```
+
+```json
+[
+  {
+    "universalId": 2,
+    "listId": 2,
+    "displayId": "2",
+    "parentDisplayId": null,
+    "isSubtask": false,
+    "title": "Plan meals",
+    "description": "",
+    "status": "Open",
+    "createdAt": "2026-12-05T01:16:40.5989242+00:00",
+    "updatedAt": null,
+    "completedAt": null,
+    "cancelledAt": null,
+    "reopenedAt": null,
+    "subtasks": [
+      {
+        "universalId": 3,
+        "listId": 2,
+        "displayId": "2.1",
+        "parentDisplayId": "2",
+        "isSubtask": true,
+        "title": "Pick three dinners",
+        "description": "",
+        "status": "Open",
+        "createdAt": "2026-12-05T01:16:40.6103363+00:00",
+        "updatedAt": null,
+        "completedAt": null,
+        "cancelledAt": null,
+        "reopenedAt": null,
+        "subtasks": [
+          {
+            "universalId": 4,
+            "listId": 2,
+            "displayId": "2.1.1",
+            "parentDisplayId": "2.1",
+            "isSubtask": true,
+            "title": "Check the freezer",
+            "description": "",
+            "status": "Open",
+            "createdAt": "2026-12-05T01:16:40.6224567+00:00",
+            "updatedAt": null,
+            "completedAt": null,
+            "cancelledAt": null,
+            "reopenedAt": null,
+            "subtasks": []
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "universalId": 1,
+    "listId": 2,
+    "displayId": "1",
+    "parentDisplayId": null,
+    "isSubtask": false,
+    "title": "Buy milk",
+    "description": "2% or whole",
+    "status": "Done",
+    "createdAt": "2026-12-05T01:16:40.5851426+00:00",
+    "updatedAt": "2026-12-05T01:16:40.6361863+00:00",
+    "completedAt": "2026-12-05T01:16:40.6361863+00:00",
+    "cancelledAt": null,
+    "reopenedAt": null,
+    "subtasks": []
+  }
+]
+```
+
+Move subtask 2.2 to list 1, where it becomes root task 4 and keeps its Universal ID:
+
+```bash
+curl -s -b $JAR -X POST $TL/api/lists/2/items/2.2/move \
+  -H 'Content-Type: application/json' \
+  -d '{"targetListId":1}'
+```
+
+```json
+{
+  "targetListId": 1,
+  "displayId": "4",
+  "universalId": 8,
+  "movedCount": 1
+}
+```
+
+Delete task 3 and everything under it (returns `204 No Content`):
+
+```bash
+curl -s -b $JAR -X DELETE $TL/api/lists/2/items/3
+```
+
+An item or list that doesn't exist returns `404 Not Found`, for example `{"error": "Task was not found."}` or `{"error": "List not found."}`.
+
+Import a Markdown checklist into list 1. `--data-binary` sends the file unchanged:
+
+```bash
+cat > todo.md <<'EOF'
+- [ ] Call the dentist
+  - [ ] Find insurance card
+- [x] Renew library card
+EOF
+
+curl -s -b $JAR -X POST $TL/api/lists/1/import/markdown \
+  -H 'Content-Type: text/markdown; charset=utf-8' \
+  --data-binary @todo.md
+```
+
+```json
+{
+  "imported": 3,
+  "tasksImported": 2,
+  "subtasksImported": 1
+}
+```
+
 Creation Location headers identify the created resource path; there are no standalone GET handlers for a single list or item at those paths. Read lists with the list endpoints and items with the list's tasks endpoint. Search, Task Information, view filtering, Universal-ID lookup and bulk actions use these existing data endpoints in the browser; they do not have separate TaskList API routes. Bulk actions make sequential individual requests and are not one server-side batch transaction. TaskList Stats has its own endpoints and is a separate application.
 
 ### Stats and milestone notifications
@@ -525,6 +904,47 @@ Creation Location headers identify the created resource path; there are no stand
 | --- | --- | --- | --- |
 | GET | `/api/stats` | None. | `{highestUniversalId}`: highest lifetime ID in the allocation ledger, including deleted entries. This is not the TaskList Stats analytics API. |
 | POST | `/api/milestones/consume` | None. | Atomically removes and returns all pending milestone notices, oldest reached time first. Fields: `kind`, `threshold`, `scope`, `scopeValue`, `scopeLabel`, `reachedAt`. Repeated calls return an empty array when no notices are pending. Task/history data and milestone counters are kept. |
+
+#### Stats and milestone examples
+
+```bash
+curl -s -b $JAR $TL/api/stats
+```
+
+```json
+{
+  "highestUniversalId": 7
+}
+```
+
+Collect pending milestone notices (two of the seven returned are shown):
+
+```bash
+curl -s -b $JAR -X POST $TL/api/milestones/consume
+```
+
+```json
+[
+  {
+    "kind": "created",
+    "threshold": 1,
+    "scope": "global",
+    "scopeValue": null,
+    "scopeLabel": null,
+    "reachedAt": "2026-12-05T01:16:40.5851426+00:00"
+  },
+  {
+    "kind": "created",
+    "threshold": 1,
+    "scope": "year",
+    "scopeValue": "2026",
+    "scopeLabel": null,
+    "reachedAt": "2026-12-05T01:16:40.5851426+00:00"
+  }
+]
+```
+
+Calling it again right away returns `[]`.
 
 ### Import/export and first-run reminder
 
@@ -540,6 +960,173 @@ Creation Location headers identify the created resource path; there are no stand
 | GET | `/api/fresh-start` | None. | What Fresh start could clear: `{finishedTasks, archivedLists, archivedListTasks, lists, tasks, deletedTaskEvents, events, recoveryBackups, recoveryBackupBytes, databaseBytes}`. |
 | POST | `/api/fresh-start` | `{confirmation: "RESET SELECTED", selections}`; `selections` maps any of `finishedTasks`, `archivedLists`, `everything`, `deletedTaskHistory`, `allHistory`, `recoveryBackups` to true/false, with at least one true. | Clears the selected data and compacts the database. Returns `{removedTasks, removedLists, removedEvents, removedBackups, freedBytes, compacted, warning}`; `warning` is null unless compaction or a backup deletion failed. 400 for a missing confirmation or unknown option, 409 while the database is busy. See Fresh start. |
 
+#### Import/export and first-run reminder examples
+
+Download a backup. `-OJ` saves it under the filename the server sends, such as `tasklist-backup-20261204-201739.zip`:
+
+```bash
+curl -s -b $JAR -OJ $TL/api/backup
+```
+
+Restore that backup, replacing everything now on the server:
+
+```bash
+curl -s -b $JAR -X POST $TL/api/restore \
+  -H 'Content-Type: application/zip' \
+  --data-binary @tasklist-backup-20261204-201739.zip
+```
+
+```json
+{
+  "restored": true,
+  "totals": {
+    "lists": 2,
+    "archivedLists": 0,
+    "tasks": 4,
+    "subtasks": 2,
+    "events": 10
+  },
+  "recoveryBackup": "before-restore-20261205-011751-b8c0a7d5f5d54f3a9f22c7ad8f069fa7.zip"
+}
+```
+
+Check and dismiss the first-run backup reminder. The acknowledge call returns `204 No Content`:
+
+```bash
+curl -s -b $JAR $TL/api/onboarding
+curl -s -b $JAR -X POST $TL/api/onboarding/acknowledge
+```
+
+```json
+{
+  "importReminderPending": true
+}
+```
+
+Read the Automatic Backups settings:
+
+```bash
+curl -s -b $JAR $TL/api/auto-backup
+```
+
+```json
+{
+  "enabled": false,
+  "frequency": "daily",
+  "time": "02:00",
+  "day": 0,
+  "folder": "",
+  "keep": 30,
+  "lastAttemptAt": null,
+  "lastSuccessAt": null,
+  "lastFile": null,
+  "lastError": null,
+  "nextRunAt": null,
+  "timeZone": "Eastern Standard Time"
+}
+```
+
+Turn on a daily 3:30 backup that keeps the newest 14 files. Send all six fields:
+
+```bash
+curl -s -b $JAR -X PUT $TL/api/auto-backup \
+  -H 'Content-Type: application/json' \
+  -d '{"enabled":true,"frequency":"daily","time":"03:30","day":0,"folder":"/srv/backups/tasklist","keep":14}'
+```
+
+```json
+{
+  "enabled": true,
+  "frequency": "daily",
+  "time": "03:30",
+  "day": 0,
+  "folder": "/srv/backups/tasklist",
+  "keep": 14,
+  "lastAttemptAt": null,
+  "lastSuccessAt": null,
+  "lastFile": null,
+  "lastError": null,
+  "nextRunAt": "2026-12-05T03:30:00-05:00",
+  "timeZone": "Eastern Standard Time"
+}
+```
+
+A folder that is not a full path is refused:
+
+```
+400 Bad Request
+
+{
+  "error": "Enter the folder's full path on the server, such as D:\\Backups or /srv/backups."
+}
+```
+
+Make a backup now. The response is the settings object with the result filled in:
+
+```bash
+curl -s -b $JAR -X POST $TL/api/auto-backup/run
+```
+
+```json
+{
+  "enabled": true,
+  "frequency": "daily",
+  "time": "03:30",
+  "day": 0,
+  "folder": "/srv/backups/tasklist",
+  "keep": 14,
+  "lastAttemptAt": "2026-12-04T20:17:55.3358684-05:00",
+  "lastSuccessAt": "2026-12-04T20:17:55.3358684-05:00",
+  "lastFile": "tasklist-backup-20261204-201755.zip",
+  "lastError": null,
+  "nextRunAt": "2026-12-05T03:30:00-05:00",
+  "timeZone": "Eastern Standard Time"
+}
+```
+
+See what Fresh start could clear:
+
+```bash
+curl -s -b $JAR $TL/api/fresh-start
+```
+
+```json
+{
+  "finishedTasks": 1,
+  "archivedLists": 0,
+  "archivedListTasks": 0,
+  "lists": 2,
+  "tasks": 6,
+  "deletedTaskEvents": 3,
+  "events": 10,
+  "recoveryBackups": 1,
+  "recoveryBackupBytes": 6264,
+  "databaseBytes": 935248
+}
+```
+
+Clear finished tasks only:
+
+```bash
+curl -s -b $JAR -X POST $TL/api/fresh-start \
+  -H 'Content-Type: application/json' \
+  -d '{"confirmation":"RESET SELECTED","selections":{"finishedTasks":true}}'
+```
+
+```json
+{
+  "removedTasks": 1,
+  "removedLists": 0,
+  "removedEvents": 0,
+  "removedBackups": 0,
+  "freedBytes": 836944,
+  "compacted": true,
+  "warning": null
+}
+```
+
+Without the confirmation text it returns `400 Bad Request` with `{"error": "Type RESET SELECTED to confirm."}`.
+
 Most results are JSON; export is a ZIP and 204 responses have no body. Validation errors usually include `{error: "message"}`. Common status codes are 400 for invalid input, 401 for missing/expired authentication or incorrect credentials, 404 for missing lists/items, 409 for setup conflicts or a busy backup restore, 429 for the auth cooldown, and 413 when a hosting upload limit rejects the request. Some errors have an empty body. No direct history-query or ZIP-merge endpoint is provided; recorded history is included in the database export.
 
 ### Browser pages and static assets
@@ -550,6 +1137,30 @@ Most results are JSON; export is a ZIP and 204 responses have no body. Validatio
 | GET/HEAD | `/login.html` | Login/initial password setup. Already authenticated requests redirect to the main app. |
 | GET/HEAD | `/task/{universalId}` | Authenticated Universal-ID deep link. Serves the app shell; the browser locates the matching item across active/archived lists. |
 | GET/HEAD | Other frontend/PWA files in `wwwroot`, including CSS, JavaScript, `/sw.js`, `/manifest.webmanifest`, and `/icons/*` | Static application assets. Database, auth, logs and recovery files outside `wwwroot` are not static downloads. |
+
+#### Browser page examples
+
+`-I` shows only the response headers. Without the cookie, the app and deep links send you to the login page:
+
+```bash
+curl -sI $TL/
+curl -sI $TL/task/2
+```
+
+```
+HTTP/1.1 302 Found
+Location: /login.html
+
+HTTP/1.1 302 Found
+Location: http://127.0.0.1:8711/login.html?ReturnUrl=%2Ftask%2F2
+```
+
+With the cookie, `/task/2` returns `200 OK` with the app page, and `/login.html` redirects to `/`:
+
+```bash
+curl -sI -b $JAR $TL/task/2
+curl -sI -b $JAR $TL/login.html
+```
 
 The authenticated app-shell fallback can serve HTML for other unmatched non-file GET/HEAD paths. Use only the listed API routes when expecting JSON; frontend asset availability does not mean new server endpoints are installed, so rebuild/restart after backend updates.
 
