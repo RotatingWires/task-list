@@ -201,6 +201,15 @@ function createTaskRow(item, depth) {
     if (selectionMode || event.target.closest('button, a, input, select, textarea') || dragged) return;
     openEdit(item);
   });
+  // A right-click on a row opens Add Subtask. Buttons and links, selection mode, and selected text (to copy it) keep
+  // the browser's own menu.
+  row.addEventListener('contextmenu', event => {
+    if (selectionMode || event.target.closest('button, a, input, select, textarea')) return;
+    if (String(window.getSelection?.() ?? '').trim()) return;
+    event.preventDefault();
+    closeTaskActionMenus();
+    openSubtaskDialog(item);
+  });
   return row;
 }
 

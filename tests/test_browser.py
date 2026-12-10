@@ -76,6 +76,12 @@ class BrowserTests(unittest.TestCase):
         page.fill("#subtaskTitle", "Alpha child")
         page.locator("#subtaskForm button[type=submit]").click()
         expect(page.locator("#taskList")).to_contain_text("Alpha child")
+        # A right-click on a row opens Add Subtask for that task too.
+        page.locator("tr", has_text="Alpha task").locator(".task-title-text").click(button="right")
+        expect(page.locator("#subtaskDialog")).to_be_visible()
+        expect(page.locator("#subtaskParentId")).to_contain_text("Alpha task")
+        page.locator("#cancelSubtask").click()
+        expect(page.locator("#subtaskDialog")).to_be_hidden()
         # Rows have no Edit button; a click edits.
         expect(page.locator("#taskList .task-actions button", has_text="Edit")).to_have_count(0)
 
