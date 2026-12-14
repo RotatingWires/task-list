@@ -1,9 +1,9 @@
 > [!WARNING]
 > This project is fully vibecoded, probably inefficient, but it does what I wanted lol
 
-# TaskList v1.10.0
+# TaskList v1.11.0
 
-TaskList is a small self-hosted task manager with recursive subtasks, multiple lists, search, ZIP backup/restore, scheduled automatic backups, Markdown import, archives, Universal-ID deep links, milestone celebrations, a Windows 95-style interface, persistent Light/Dark themes, authentication, PWA support, and an append-only task-state event log.
+TaskList is a small self-hosted task manager with recursive subtasks, multiple lists, due dates and priorities, lists that sync assignments from a Canvas calendar feed, search, ZIP backup/restore, scheduled automatic backups, Markdown import, archives, Universal-ID deep links, milestone celebrations, a Windows 95-style interface, persistent Light/Dark themes, authentication, PWA support, and an append-only task-state event log.
 
 It runs as an ASP.NET Core server with a plain HTML/CSS/JavaScript frontend. There is no Node.js build step or frontend framework.
 
@@ -20,6 +20,8 @@ It runs as an ASP.NET Core server with a plain HTML/CSS/JavaScript frontend. The
 - [Nested subtasks](#nested-subtasks)
 - [Lists and archives](#lists-and-archives)
 - [Task status and actions](#task-status-and-actions)
+- [Due dates and priorities](#due-dates-and-priorities)
+- [Canvas lists](#canvas-lists)
 - [Bulk actions](#bulk-actions)
 - [Task Information](#task-information)
 - [Search](#search)
@@ -67,6 +69,7 @@ src/
   Onboarding.cs        first-run backup reminder state and authenticated acknowledgement
   MilestoneNotifications.cs
                        pending milestone queue, counter triggers, schema migration, and consume API
+  CanvasSync.cs        Canvas lists: feed download and parsing, the year-shift estimate, scheduled sync, settings and endpoints
   FreshStart.cs        selective Fresh start: summary, clearing chosen data, recovery-backup removal, compaction
   TaskEventBackfill.cs legacy history events for current tasks, shared by startup and Fresh start
   SingleFileLogger.cs  console/file logging with in-place 10 MiB truncation
@@ -83,6 +86,7 @@ data/                  runtime/private data
   keys/                sign-in cookie keys, encrypted (DPAPI on Windows, a systemd credential on Linux)
   backups/             private recovery ZIPs created before full restores
   auto-backup.json     automatic backup schedule, folder, and last result
+  canvas-feeds.json    Canvas calendar feed URLs, kept out of the database and backups
   import-reminder.pending
                        first-run reminder marker, removed when acknowledged or a ZIP is restored
   siri-api.json        optional local runtime data
@@ -92,12 +96,12 @@ wwwroot/
   login.html           login / first-run password setup
   version.json         frontend release version, regenerated from TaskList.csproj during build
   app.js               shared DOM/state/API/helpers
-  tasks.js             task rendering, actions, edit/subtask/move and Task Information metrics
+  tasks.js             task rendering and sort order, actions, edit/subtask/move, the course picker, and Task Information metrics
   bulk.js              persistent selection mode, bulk toolbar, confirmations and execution
   transfer.js          Import/Export dialog, downloads, ZIP restore and Markdown upload
   auto-backup.js       Automatic Backups dialog: schedule, folder, number kept, and Back Up Now
   fresh-start.js       Fresh Start dialog: stored-data summary, choices, confirmation, and refresh
-  lists.js             list selection, creation, management, archives
+  lists.js             list selection, creation (with the Sync with Canvas options), management, archives
   search.js            keyword/date-time search and Search list filtering
   ui.js                menus, navigation, startup/first-run reminder, deep links, removal of the old offline service worker
   milestones.js        pending milestone consumption/dialog/confetti behavior
@@ -253,7 +257,9 @@ When a pre-v1.5 database first runs under v1.5+, TaskList backfills the older Cr
 
 TaskList expects the current recursive `items` schema. The old pre-v1.1 `tasks`/`subtasks` migration path has been removed.
 
-The database records its schema version in `PRAGMA user_version` (currently 1), like SpendTracker and NewsReview. TaskList refuses to start with a database from a newer version, logging why and leaving the file untouched, and refuses backups from a newer schema.
+Every item also has an optional `due_at` (a UTC timestamp) and a `priority` from 0 (none) to 3 (high). Canvas lists add three tables: `canvas_lists` (each Canvas list's sync timing, term start, last result, and the key that names its feed URL in `data/canvas-feeds.json`), `canvas_skipped_courses` (courses left out of a list), and `canvas_assignments`, which links each assignment's Canvas UID to its task and keeps what the feed said at the last sync. Deleting or moving a Canvas task clears its link's `universal_id`, so the assignment is never added again.
+
+The database records its schema version in `PRAGMA user_version` (currently 2), like SpendTracker and NewsReview. Schema changes after version 1 are numbered steps in `Store.UpgradeSchema`, which startup runs on the live database and a restore runs on its own copy of an older backup. TaskList refuses to start with a database from a newer version, logging why and leaving the file untouched, and refuses backups from a newer schema. TaskList Stats reads tasks by column name, so the new columns and tables do not affect it.
 
 ## Milestone celebrations
 
@@ -316,9 +322,40 @@ The attached More menu contains actions such as:
 
 Destructive/structural confirmations use TaskList's own Win95-style modal instead of the browser's native `confirm()` prompt. The custom confirmation dialog is used for task/subtask deletion, list deletion, and list archiving. Cancel receives initial focus so opening a confirmation does not put the destructive action under Enter by default. Delete confirmations also state that recorded task-event history is retained for TaskList Stats even after the current task/list rows are removed.
 
-Moving a task preserves its Universal ID, title, description, status, timestamps, child numbering, and descendant hierarchy while assigning a new visible top-level ID in the destination list.
+Moving a task preserves its Universal ID, title, description, status, timestamps, due date, priority, child numbering, and descendant hierarchy while assigning a new visible top-level ID in the destination list. A task synced from Canvas stops syncing once moved.
 
 On mouse/trackpad devices, task rows highlight on real hover so the controls at the right side of a wide row remain visually tied to the correct task. Touch/coarse-pointer devices do not use row hover highlighting, which avoids sticky mobile hover states. The desktop hover treatment has separate Light/Dark theme colors and preserves nested-subtask status/hierarchy markings.
+
+## Due dates and priorities
+
+Any task or subtask can have a due date and a priority (None, Low, Medium, or High). Click the task to set them in **Edit Task**, or use the **Priority** choices at the bottom of its ▼ menu. Clearing the Due box removes the due date.
+
+The task table has **Due** and **Priority** columns. A due date shows its day and time with how far away it is ("tomorrow", "in 3 days"); an Open task past its due date shows it in red. Root tasks are listed High priority first, then by the nearest due date (tasks without one last), then newest first as before; a list with no priorities or due dates keeps its old order. Subtasks stay in their own order under their parent. On a phone the Course, Due, and Priority lines appear only when a task has them.
+
+## Canvas lists
+
+A list can sync assignments from a Canvas course calendar without a Canvas API token. In **File > Manage Lists...**, choose **Create a List...** (or **Edit** on an existing list) and check **Sync with Canvas**. The Canvas options appear only while it is checked:
+
+| Option | Meaning |
+| --- | --- |
+| Calendar feed URL | Canvas's private calendar link: in Canvas, open **Calendar** and choose **Calendar Feed**. **Load Courses** downloads it and lists its courses. Editing a list that already has a link shows it as saved; paste a new one only to replace it. |
+| Sync every | Every hour, every 6 hours (the default), or every day. |
+| Term start | Optional. See *Dates copied from last year* below. |
+| Courses to sync | Every course in the feed, with its number of assignments and latest due date. A course with nothing due in the last two months is shown in red, since it has probably ended. Uncheck a course to leave it out. **All** and **None** check or uncheck every course. |
+
+**Save** downloads the feed and syncs straight away, so a wrong link is reported in the dialog before anything is saved. After that TaskList syncs on the schedule, and **Sync Now** in Manage Lists syncs at once. Manage Lists shows each Canvas list's last sync time, or its last error. Archived lists do not sync.
+
+Each assignment in the feed becomes a root task in the list, with the assignment's title, description, and due date, and its course in the **Course** column. Canvas names assignments `event-assignment-…` in the feed; other calendar events, such as class meetings and office hours, are not added. A Canvas list adds a **Course** picker to the toolbar, to show one course at a time; other lists have neither.
+
+A sync matches every assignment to its task by the feed's UID, so a task keeps its ID, priority, status, and subtasks across syncs. When Canvas changes an assignment's title, description, or due date, the task follows, unless you changed that field in TaskList: an edited title or due date stays as you set it. Priority and status belong to TaskList alone. An assignment that leaves the feed keeps its task. A Canvas task you delete or move to another list is never added again.
+
+**Dates copied from last year.** A professor who reuses a course can leave last year's due dates in Canvas. A due date far behind the rest of its course (more than 150 days before the middle date of that course's assignments) is taken as copied: TaskList moves it forward 364 days at a time, keeping its weekday, until it is no longer behind. When a whole course was copied, there is nothing current to compare with, so set **Term start**: then every date before the term start is moved forward instead. A moved date shows an **Est.** tag in the Due column; a date you edited shows **Edited**. Hover over either tag to see Canvas's date. Edit Task explains where the date came from, and its **Use Canvas Date** button returns an edited date to the one the last sync gave it. Task Information shows the course, Canvas's own date, the date's source, and a link to the assignment in Canvas.
+
+**Left-out courses.** Unchecking a course in Edit List hides its tasks from the list, its task count, and Search, and stops them from updating. They stay in the database, with their history; checking the course again brings them back exactly as they were. A course that is new to the feed syncs automatically, so the next term's classes appear without changing anything.
+
+**Turning sync off** (unchecking Sync with Canvas in Edit List) keeps every task, including those of left-out courses, as ordinary tasks, and forgets the list's feed URL.
+
+The feed URL works like a password to your Canvas calendar: anyone with it can read the calendar. TaskList keeps it in `data/canvas-feeds.json` (readable only by TaskList's account on Linux), never in the database, so backups, logs, and API responses never include it. A backup restored on another computer keeps the list's Canvas settings, and its sync asks for the URL again ("The calendar feed URL is missing on this computer"). Canvas feeds are `https://`; plain `http://` is accepted only from the TaskList computer itself, such as a local proxy. TaskList downloads up to 10 MiB and waits up to 30 seconds. A failed sync keeps the tasks as they were, shows its reason in Edit List and Manage Lists, logs it in `logs/console.log` (with the host name only, never the URL), and tries again at the next scheduled time.
 
 ## Bulk actions
 
@@ -338,7 +375,7 @@ Actions run sequentially through the existing authenticated endpoints, each with
 
 ## Task Information
 
-Task Information exposes the task's stored metadata plus hierarchy/time statistics such as:
+Task Information exposes the task's stored metadata, including its priority and due date, plus hierarchy/time statistics such as:
 
 - Type
 - Nesting depth
@@ -352,6 +389,8 @@ Task Information exposes the task's stored metadata plus hierarchy/time statisti
 Dialog buttons use shared footer spacing of 6px above and below, so Task Information, Search, Help, and other dialogs consistently place their buttons lower.
 
 The Task Information title bar and OK button stay visible on smaller screens. Only the details inside scroll, and the dialog keeps its natural height when the contents fit.
+
+A task synced from Canvas also shows its course, Canvas's own due date, where its due date comes from (Canvas, estimated from an earlier year, or edited by you), and a link to the assignment in Canvas.
 
 The hierarchy metrics are calculated against the task's actual source list/tree, including when Task Information is opened from Search results. Tasks with a non-empty description show a small document indicator beside the title; selecting it opens Task Information and briefly highlights the Description row. Non-obvious metrics include hover/focus help, with tap/keyboard support on mobile.
 
@@ -405,15 +444,15 @@ Download Backup creates one `tasklist-backup-YYYYMMDD-HHMMSS.zip` (local time, l
 | `tasklist.db` | A standalone SQLite snapshot of the complete TaskList database, including its schema and all application tables. |
 | `manifest.json` | Format/version marker, TaskList version, UTC export time, counts for lists, archived lists, root tasks, subtasks, and recorded history events, the database schema version, and the database's SHA-256 checksum. |
 
-The database includes every active and archived list; all tasks/subtasks and descriptions, hierarchy, statuses and dates; visible and Universal IDs and allocation counters; recorded Created/Completed/Cancelled/Reopened/Deleted events; saved deleted-list names; and pending milestone notices/counters. It preserves what TaskList has already recorded and cannot reconstruct missing historical data. Deleted tasks remain historical records rather than becoming live tasks.
+The database includes every active and archived list; all tasks/subtasks and descriptions, hierarchy, statuses, dates, due dates and priorities; Canvas lists' settings and their links to assignments; visible and Universal IDs and allocation counters; recorded Created/Completed/Cancelled/Reopened/Deleted events; saved deleted-list names; and pending milestone notices/counters. It preserves what TaskList has already recorded and cannot reconstruct missing historical data. Deleted tasks remain historical records rather than becoming live tasks.
 
 Export uses SQLite's [online backup API](https://learn.microsoft.com/en-us/dotnet/standard/data/sqlite/backup) so committed WAL data is included in a consistent snapshot while TaskList runs. The exported database is made standalone, so `-wal` and `-shm` sidecars are unnecessary. Exports and recovery ZIPs are unencrypted and should be stored like the database. API exports/restores require the normal authenticated cookie and export responses are not cached.
 
-The ZIP excludes `auth.json`, the login password, authentication cookies/keys, logs, runtime files outside SQLite, application binaries/configuration, and browser preferences such as theme and selection mode. Configure a new server's login normally before restoring through its UI. Restore keeps the current server's password and local browser preferences.
+The ZIP excludes `auth.json`, the login password, Canvas feed URLs (`canvas-feeds.json`), authentication cookies/keys, logs, runtime files outside SQLite, application binaries/configuration, and browser preferences such as theme and selection mode. Configure a new server's login normally before restoring through its UI. Restore keeps the current server's password and local browser preferences.
 
 ### Restore a TaskList ZIP
 
-Choose a TaskList backup ZIP with **Choose File to Restore...**, then confirm **Restore**. This replaces all current active/archived lists, tasks/subtasks and recorded history with the backup; it does not merge lists. The server validates the archive, format/application version, schema version, checksum (exports from v1.7.23 on; older exports have none and still restore), database integrity, table structure, nesting, relationships and counters before changing live records. Backups from a newer TaskList version require updating TaskList first. Import accepts up to **256 MiB compressed ZIP** and **1 GiB database**, with a bounded manifest; an upstream proxy may impose a smaller upload limit.
+Choose a TaskList backup ZIP with **Choose File to Restore...**, then confirm **Restore**. This replaces all current active/archived lists, tasks/subtasks and recorded history with the backup; it does not merge lists. The server validates the archive, format/application version, schema version, checksum (exports from v1.7.23 on; older exports have none and still restore), database integrity, table structure, nesting, relationships and counters before changing live records. Backups from a newer TaskList version require updating TaskList first. A backup from an older schema (before v1.11.0) is brought up to date on the server's private copy, by the same steps startup uses, before it is checked; its tasks get no due dates or priorities. Import accepts up to **256 MiB compressed ZIP** and **1 GiB database**, with a bounded manifest; an upstream proxy may impose a smaller upload limit.
 
 Before replacing data, the server creates `data/backups/before-restore-<UTC timestamp>-<unique ID>.zip` containing the previous database. These private recovery files remain until you delete them manually or with **File > Fresh Start...**. Copy one from the server and use the same Import button to restore it if needed. The server must be able to create that recovery file before restoration proceeds.
 
@@ -470,7 +509,7 @@ The settings and the last result are kept in `data/auto-backup.json`. Backups ne
 
 Removed tasks get Deleted events, exactly like a normal delete, unless the same Fresh start also clears history. Universal IDs, list task numbers, and subtask numbers are never reused afterwards. Clearing history changes the server's history revision, so TaskList Stats reloads its event history, and it rebuilds milestone counters from the history that remains, as startup and restore do; milestone progress therefore restarts from that history. Rebuilt legacy events never queue milestone notices.
 
-The database part runs in one SQLite transaction, so a failure changes nothing. Compaction (SQLite `VACUUM`, then a WAL checkpoint) runs afterwards; if it fails, the data is still cleared and the freed pages are reused for new data. The status bar reports what was removed and how much space was freed. Your password, logs, and browser preferences are kept. Fresh start cannot be undone in TaskList, so download an export first if you might want the data back. It is not a secure disk wipe.
+The database part runs in one SQLite transaction, so a failure changes nothing. Compaction (SQLite `VACUUM`, then a WAL checkpoint) runs afterwards; if it fails, the data is still cleared and the freed pages are reused for new data. The status bar reports what was removed and how much space was freed. Your password, logs, and browser preferences are kept. A Canvas list that is cleared takes its Canvas settings with it, and TaskList forgets its feed URL within a minute. Fresh start cannot be undone in TaskList, so download an export first if you might want the data back. It is not a secure disk wipe.
 
 ## HTTP API
 
@@ -554,7 +593,7 @@ Any other `/api/` request without the cookie returns `401 Unauthorized` with an 
 
 ### Lists
 
-List responses contain `id`, `name`, `description`, `createdAt`, `taskCount` (root tasks only), and `archived`. Names must be nonempty and unique across active and archived lists, ignoring case. Omitted/null PATCH fields keep their old values; an empty description clears it.
+List responses contain `id`, `name`, `description`, `createdAt`, `taskCount` (root tasks only, not counting tasks of left-out Canvas courses), `archived`, and `canvas`: `null` for an ordinary list, or for a Canvas list `{syncHours, termStart, skippedCourses, hasFeedUrl, lastAttemptAt, lastSuccessAt, lastError}`. The feed URL itself is never returned; `hasFeedUrl` says whether this server has it. Names must be nonempty and unique across active and archived lists, ignoring case. Omitted/null PATCH fields keep their old values; an empty description clears it.
 
 | Method | Endpoint | Request | Result |
 | --- | --- | --- | --- |
@@ -565,6 +604,15 @@ List responses contain `id`, `name`, `description`, `createdAt`, `taskCount` (ro
 | POST | `/api/lists/{id}/archive` | None. | Archives a list while preserving its tasks/history. Returns the list object; rejects archiving the only active list. Already archived is a successful no-op. |
 | POST | `/api/lists/{id}/restore` | None. | Makes an archived list active and returns its list object. Already active is a successful no-op. This restores an archived list, not a ZIP backup. |
 | DELETE | `/api/lists/{id}` | None. | Deletes the list and every task/subtask, records Deleted events and saves its last name for history. Returns 204. Existing recorded history and the lifetime ID ledger remain. Rejects deleting the only active list. |
+
+#### Canvas lists
+
+| Method | Endpoint | Request | Result |
+| --- | --- | --- | --- |
+| POST | `/api/canvas/courses` | JSON: `feedUrl`, or `listId` to use that list's saved URL. | Downloads the feed and returns `{courses: [{name, assignments, latestDueAt}]}`, newest first. 400 with `{error}` when the URL is refused or the feed cannot be read. |
+| PUT | `/api/lists/{id}/canvas` | JSON: `feedUrl` (required the first time; empty keeps the saved one), `syncHours` (1, 6, or 24), optional `termStart` (`YYYY-MM-DD`), `skippedCourses` (array of course names). | Turns on or updates Canvas sync. A new URL is downloaded first and refused with 400 if it does not work. Then syncs and returns `{canvas, sync}`: the list's `canvas` object and `{assignments, added, updated}`, or `sync: null` with the reason in `canvas.lastError`. |
+| DELETE | `/api/lists/{id}/canvas` | None. | Turns Canvas sync off. Tasks stay as ordinary tasks. Returns 204. |
+| POST | `/api/lists/{id}/canvas/sync` | None. | Syncs now and returns `{assignments, added, updated}`; 502 with `{error}` when the feed cannot be downloaded. |
 
 #### List examples
 
@@ -582,7 +630,8 @@ curl -s -b $JAR $TL/api/lists
     "description": "",
     "createdAt": "2026-12-05T01:16:03.4771034+00:00",
     "taskCount": 0,
-    "archived": false
+    "archived": false,
+    "canvas": null
   }
 ]
 ```
@@ -605,7 +654,8 @@ Location: /api/lists/2
   "description": "Weekly shop",
   "createdAt": "2026-12-05T01:16:40.5503590+00:00",
   "taskCount": 0,
-  "archived": false
+  "archived": false,
+  "canvas": null
 }
 ```
 
@@ -634,7 +684,8 @@ curl -s -b $JAR -X PATCH $TL/api/lists/2 \
   "description": "Weekly shop, Saturdays",
   "createdAt": "2026-12-05T01:16:40.5503590+00:00",
   "taskCount": 0,
-  "archived": false
+  "archived": false,
+  "canvas": null
 }
 ```
 
@@ -654,7 +705,8 @@ curl -s -b $JAR -X POST $TL/api/lists/2/restore
     "description": "Weekly shop, Saturdays",
     "createdAt": "2026-12-05T01:16:40.5503590+00:00",
     "taskCount": 1,
-    "archived": true
+    "archived": true,
+    "canvas": null
   }
 ]
 ```
@@ -667,15 +719,16 @@ curl -s -b $JAR -X DELETE $TL/api/lists/3
 
 ### Tasks and subtasks
 
-Item responses contain `universalId`, `listId`, `displayId`, `parentDisplayId`, `isSubtask`, `title`, `description`, `status`, `createdAt`, `updatedAt`, `completedAt`, `cancelledAt`, `reopenedAt`, and `subtasks`. New entries start Open with server UTC creation times. Titles must be nonempty; descriptions are optional. Status values are Open, Done and Cancelled (case-insensitive on PATCH). Date-only/Unknown import values are returned as stored.
+Item responses contain `universalId`, `listId`, `displayId`, `parentDisplayId`, `isSubtask`, `title`, `description`, `status`, `createdAt`, `updatedAt`, `completedAt`, `cancelledAt`, `reopenedAt`, `dueAt` (a UTC timestamp or `null`), `priority` (0 none, 1 low, 2 medium, 3 high), `canvas`, and `subtasks`. `canvas` is `null` except for a task synced from Canvas, where it is `{uid, course, canvasDueAt, syncedDueAt, url}`: `canvasDueAt` is Canvas's own date and `syncedDueAt` the date the last sync gave the task, so `dueAt` differs from it only when you edited the due date. New entries start Open with server UTC creation times. Titles must be nonempty; descriptions are optional. Status values are Open, Done and Cancelled (case-insensitive on PATCH). Date-only/Unknown import values are returned as stored.
 
 | Method | Endpoint | Request | Result |
 | --- | --- | --- | --- |
-| GET | `/api/lists/{listId}/tasks` | None. | All statuses in the list, including archived lists, as recursive task trees. Root tasks are newest visible ID first; child IDs are ascending. There is no paging or server-side view filter. |
+| GET | `/api/lists/{listId}/tasks` | None. | All statuses in the list, including archived lists, as recursive task trees, without the tasks of left-out Canvas courses. Root tasks are newest visible ID first (the page sorts them by priority and due date); child IDs are ascending. There is no paging or server-side view filter. |
 | POST | `/api/lists/{listId}/tasks` | JSON: required `title`, optional `description`. | Creates a root task with new visible and Universal IDs. Returns 201, its item object and a Location header. |
 | POST | `/api/lists/{listId}/items/{displayId}/subtasks` | JSON: required `title`, optional `description`. | Creates a direct child under an existing task/subtask, allocating a child number and Universal ID. Returns 201, the child object and a Location header. |
-| PATCH | `/api/lists/{listId}/items/{displayId}` | JSON: optional `title`, `description`, `status`. | Edits that item, updates its last-updated time and records a history event for a status transition. Returns the updated item with an empty `subtasks` array; it does not return the full subtree. Null/omitted fields keep old values; an empty description clears it. Descendants keep their own statuses. |
-| POST | `/api/lists/{listId}/items/{displayId}/move` | JSON: `targetListId`. | Moves the whole subtree to a different active list; a moved subtask becomes a root. Preserves Universal IDs, status, content, dates and hierarchy, while changing the visible root ID/prefix. Returns `{targetListId, displayId, universalId, movedCount}`. |
+| PATCH | `/api/lists/{listId}/items/{displayId}` | JSON: optional `title`, `description`, `status`, `dueAt`, `priority`. | Edits that item, updates its last-updated time and records a history event for a status transition. Returns the updated item with an empty `subtasks` array; it does not return the full subtree. Null/omitted fields keep old values; an empty description clears it. `dueAt` needs a UTC offset (such as `2026-12-15T23:59:00-05:00` or `...Z`) and is stored in UTC; an empty `dueAt` clears it. `priority` is 0 to 3. Descendants keep their own statuses. |
+| POST | `/api/lists/{listId}/items/{displayId}/canvas-date` | None. | **Use Canvas Date**: sets a Canvas task's due date back to `canvas.syncedDueAt` and returns the item. 400 for a task not synced from Canvas. |
+| POST | `/api/lists/{listId}/items/{displayId}/move` | JSON: `targetListId`. | Moves the whole subtree to a different active list; a moved subtask becomes a root. Preserves Universal IDs, status, content, dates, due dates, priorities and hierarchy (a moved Canvas task stops syncing), while changing the visible root ID/prefix. Returns `{targetListId, displayId, universalId, movedCount}`. |
 | DELETE | `/api/lists/{listId}/items/{displayId}` | None. | Deletes that item and all descendants, records Deleted events and preserves existing history/lifetime IDs. Returns 204. |
 | POST | `/api/lists/{listId}/import/markdown` | Raw UTF-8 checklist text; `Content-Type: text/markdown; charset=utf-8`. | Adds roots/subtasks to that list using new IDs and the documented Markdown date/nesting rules. Returns `{imported, tasksImported, subtasksImported}`. Existing entries remain. |
 
@@ -707,6 +760,9 @@ Location: /api/lists/2/items/1
   "completedAt": null,
   "cancelledAt": null,
   "reopenedAt": null,
+  "dueAt": null,
+  "priority": 0,
+  "canvas": null,
   "subtasks": []
 }
 ```
@@ -741,11 +797,14 @@ Location: /api/lists/2/items/2.1.1
   "completedAt": null,
   "cancelledAt": null,
   "reopenedAt": null,
+  "dueAt": null,
+  "priority": 0,
+  "canvas": null,
   "subtasks": []
 }
 ```
 
-Mark task 1 Done. Use `"Open"` to reopen it or `"Cancelled"` to cancel it; `title` and `description` can be changed in the same request:
+Mark task 1 Done. Use `"Open"` to reopen it or `"Cancelled"` to cancel it; `title`, `description`, `dueAt`, and `priority` can be changed in the same request, for example `{"dueAt":"2026-12-15T23:59:00-05:00","priority":3}`:
 
 ```bash
 curl -s -b $JAR -X PATCH $TL/api/lists/2/items/1 \
@@ -768,6 +827,9 @@ curl -s -b $JAR -X PATCH $TL/api/lists/2/items/1 \
   "completedAt": "2026-12-05T01:16:40.6361863+00:00",
   "cancelledAt": null,
   "reopenedAt": null,
+  "dueAt": null,
+  "priority": 0,
+  "canvas": null,
   "subtasks": []
 }
 ```
@@ -794,6 +856,9 @@ curl -s -b $JAR $TL/api/lists/2/tasks
     "completedAt": null,
     "cancelledAt": null,
     "reopenedAt": null,
+    "dueAt": null,
+    "priority": 0,
+    "canvas": null,
     "subtasks": [
       {
         "universalId": 3,
@@ -809,6 +874,9 @@ curl -s -b $JAR $TL/api/lists/2/tasks
         "completedAt": null,
         "cancelledAt": null,
         "reopenedAt": null,
+        "dueAt": null,
+        "priority": 0,
+        "canvas": null,
         "subtasks": [
           {
             "universalId": 4,
@@ -824,6 +892,9 @@ curl -s -b $JAR $TL/api/lists/2/tasks
             "completedAt": null,
             "cancelledAt": null,
             "reopenedAt": null,
+            "dueAt": null,
+            "priority": 0,
+            "canvas": null,
             "subtasks": []
           }
         ]
@@ -844,6 +915,9 @@ curl -s -b $JAR $TL/api/lists/2/tasks
     "completedAt": "2026-12-05T01:16:40.6361863+00:00",
     "cancelledAt": null,
     "reopenedAt": null,
+    "dueAt": null,
+    "priority": 0,
+    "canvas": null,
     "subtasks": []
   }
 ]
@@ -1179,6 +1253,7 @@ TaskList is a single-user application.
 - Keep `data/`, database copies, and auth files private.
 - Automatic backups are unencrypted ZIPs of all your data, like downloaded backups; save them to a folder only you can read. Anyone signed in can choose that folder, and TaskList only ever writes and deletes `tasklist-backup-YYYYMMDD-HHMMSS.zip` files (and its own `.partial` and write-test files) there.
 - The setup/login rate limiter permits 5 attempts per source IP per minute.
+- A Canvas feed URL lets anyone read that Canvas calendar. TaskList keeps it only in `data/canvas-feeds.json` (owner-only on Linux), never in the database, backups, logs, or API responses. Canvas sync is the only feature that makes TaskList contact another server: it downloads each Canvas list's feed, over `https://` (or `http://` from the TaskList computer itself), on the list's schedule.
 
 ## Troubleshooting
 
@@ -1206,6 +1281,10 @@ The database was written by a newer TaskList. Update TaskList; it leaves the fil
 
 TaskList saves backups as the account it runs as, not the account you sign in to the browser with. A Task Scheduler task or service account may not be able to reach a mapped drive letter (mapped drives belong to one sign-in) or a network share. Use the share's full `\\server\share\folder` path and give that account write access, then choose **Back Up Now** to test. The last error is shown in the dialog and logged in `logs/console.log`.
 
+### A Canvas list does not sync
+
+Manage Lists and Edit List show the last sync's error. "refused the calendar feed (HTTP 401/403/404)" usually means the link was reset in Canvas: copy the Calendar Feed link again and paste it in Edit List. "missing on this computer" means the list came from a backup restored here: paste the link again. "Could not reach" means the computer running TaskList could not connect to Canvas; check its internet connection, proxy, and firewall. Assignments with no due date are not in Canvas's calendar feed, so they cannot appear.
+
 ### Other devices can't reach TaskList
 
 It listens on loopback only (`http://127.0.0.1:8711`) unless started with `--urls`, for example `--urls "http://0.0.0.0:8711"`, or `ASPNETCORE_URLS`.
@@ -1216,7 +1295,7 @@ TaskList does not turn on WAL for UNC paths or drives Windows reports as Network
 
 ## Development checks
 
-Run `dotnet build` and then `python3 -m unittest discover -s tests -v` for SQL integrity tests and `node tests/frontend.test.cjs` for frontend tests. SQL fixtures execute the schema, triggers, and operation SQL from the C# source against disposable databases. Cases cover moves, renames, status changes, imports, deletion, restore/rollback, IDs, counters, and 1,200 seeded mixed operations. `tests/test_auto_backup.py` (the same file in SpendTracker) checks Automatic Backups against the real server: refused settings, Back Up Now writing the Download Backup ZIP and keeping only the newest, a missing folder, a backup missed while stopped, and the shared file name. `tests/test_fresh_start.py` starts the built TaskList against a throwaway data folder and checks every Fresh start choice: validation, open trees kept, Deleted events, history clears surviving a restart with unchanged milestone counters, the Stats history revision, recovery-backup removal, compaction, and IDs never being reused; it is skipped until TaskList has been built. JavaScript tests exercise the actual selection/bulk-action and milestone-check code with DOM fixtures. Python and Node are test tools, not TaskList runtime dependencies.
+Run `dotnet build` and then `python3 -m unittest discover -s tests -v` for SQL integrity tests and `node tests/frontend.test.cjs` for frontend tests. SQL fixtures execute the schema, triggers, and operation SQL from the C# source against disposable databases. Cases cover moves, renames, status changes, imports, deletion, restore/rollback, IDs, counters, and 1,200 seeded mixed operations. `tests/test_auto_backup.py` (the same file in SpendTracker) checks Automatic Backups against the real server: refused settings, Back Up Now writing the Download Backup ZIP and keeping only the newest, a missing folder, a backup missed while stopped, and the shared file name. `tests/test_canvas.py` checks due dates, priorities, and Canvas lists: the database rules (moves, deletions, left-out courses, restores, and upgrading a version 1 database) against the C# source's SQL, and, against the real server and a local feed server, syncing, the year-shift estimate and term start, user edits surviving syncs, left-out courses, deleted assignments, turning sync off, refused feeds and failed syncs, the feed URL staying out of the API, logs, and backups, and restoring a version 1 backup. `tests/test_fresh_start.py` starts the built TaskList against a throwaway data folder and checks every Fresh start choice: validation, open trees kept, Deleted events, history clears surviving a restart with unchanged milestone counters, the Stats history revision, recovery-backup removal, compaction, and IDs never being reused; it is skipped until TaskList has been built. JavaScript tests exercise the actual selection/bulk-action and milestone-check code with DOM fixtures. Python and Node are test tools, not TaskList runtime dependencies.
 
 `tests/server.py` (the same file in TaskList, TaskList Stats, and SpendTracker) builds the app and starts the real server on a temporary data folder; `tests/test_sign_in.py` (also the same in all three) checks first-run setup, login, logout, and the saved password file. `tests/test_api.py` runs lists, tasks, subtasks, and error replies against that server.
 
@@ -1226,7 +1305,14 @@ GitHub Actions (`.github/workflows/tests.yml`) builds TaskList and runs the Pyth
 
 ## Release notes
 
-Current release: **v1.10.0**.
+Current release: **v1.11.0**.
+
+### v1.11.0
+
+- Due dates and priorities on every task and subtask. Edit Task has Due and Priority fields, and the ▼ menu has the priority choices. The task table gains Due and Priority columns, overdue Open tasks show in red, and root tasks are listed High priority first, then by the nearest due date.
+- Canvas lists: check **Sync with Canvas** in Create a List or Edit List to turn a list into your Canvas assignments, from Canvas's calendar feed with no API token. Choose which courses to sync, see each assignment's course, and pick one course at a time in the toolbar. Syncs keep your own edits, priorities, and statuses. Dates a professor left from last year are moved forward a year at a time, keeping their weekday, and marked **Est.**
+- Canvas feed URLs stay in `data/canvas-feeds.json`, out of the database, backups, logs, and API responses.
+- Database schema version 2. Startup upgrades the database, and restoring a backup from an earlier release upgrades it the same way.
 
 ### v1.10.0
 

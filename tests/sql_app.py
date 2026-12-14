@@ -54,7 +54,14 @@ class SqlApp:
         item_triggers = PROGRAM.split("static void EnsureTaskEventSchema(", 1)[1]
         execute(self.connection, item_triggers.split('using var triggers = Sql(connection, """', 1)[1].split('"""', 1)[0])
         execute(self.connection, notification_sql("CreateNotificationTable"))
+        self.upgrade()
         self.rebuild()
+
+    def upgrade(self):
+        """The numbered schema steps from Store.UpgradeSchema, as startup runs them."""
+        if self.connection.execute("PRAGMA user_version").fetchone()[0] < 2:
+            execute(self.connection, raw_sql(PROGRAM.split("static void UpgradeSchema(", 1)[1])[0])
+            self.connection.execute("PRAGMA user_version = 2")
 
     def close(self):
         self.connection.close()
@@ -69,6 +76,7 @@ class SqlApp:
         item_triggers = PROGRAM.split("static void EnsureTaskEventSchema(", 1)[1]
         execute(self.connection, item_triggers.split('using var triggers = Sql(connection, """', 1)[1].split('"""', 1)[0])
         execute(self.connection, raw_sql(BACKFILL)[0])
+        self.upgrade()
         self.rebuild()
 
     @contextmanager
@@ -134,7 +142,8 @@ class SqlApp:
         parameters = dict(listId=old["list_id"], displayId=old["display_id"], title=title if title is not None else old["title"],
                           description=old["description"], status=status or old["status"],
                           updatedAt=date if changed else old["updated_at"], completedAt=old["completed_at"],
-                          cancelledAt=old["cancelled_at"], reopenedAt=old["reopened_at"])
+                          cancelledAt=old["cancelled_at"], reopenedAt=old["reopened_at"],
+                          dueAt=old["due_at"], priority=old["priority"])
         if status is not None and status != old["status"]:
             parameters[{"Done": "completedAt", "Cancelled": "cancelledAt", "Open": "reopenedAt"}[status]] = date
         body = PROGRAM.split("static void ApplyItemUpdate(", 1)[1]
@@ -167,7 +176,7 @@ class SqlApp:
                               title=row["title"], description=row["description"], status=row["status"],
                               createdAt=row["created_at"], updatedAt=row["updated_at"], completedAt=row["completed_at"],
                               cancelledAt=row["cancelled_at"], reopenedAt=row["reopened_at"],
-                              nextChildNumber=row["next_child_number"])
+                              nextChildNumber=row["next_child_number"], dueAt=row["due_at"], priority=row["priority"])
                 execute(self.connection, raw_sql(body)[1], values)
                 if fail_after == index:
                     raise RuntimeError("Injected interrupted move")

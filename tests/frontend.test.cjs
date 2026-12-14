@@ -213,3 +213,22 @@ test('a partial bulk failure keeps only remaining visible tasks selected for ret
   assert.match(f.get('#statusText').textContent, /1 of 3 actions confirmed/);
   assert.equal(f.run('bulkBusy'), false);
 });
+
+test('roots sort High priority first, then the nearest due date, then newest first', () => {
+  const f = fixture(['app.js', 'tasks.js', 'bulk.js']);
+  f.context.payload = [task(5), task(4, { dueAt: '2026-12-20T05:00:00.0000000Z' }), task(3, { priority: 1 }),
+    task(2, { dueAt: '2026-12-16T05:00:00.0000000Z' }), task(1, { priority: 3, dueAt: '2027-01-01T00:00:00.0000000Z' }),
+    task(6, { status: 'Done', priority: 3 })];
+  f.run("tasks=payload; currentView='open';");
+  assert.deepEqual(f.json('tasksForCurrentView().map(task=>task.universalId)'), [1, 3, 2, 4, 5]);
+  assert.deepEqual(f.json('tasks.map(task=>task.universalId)'), [5, 4, 3, 2, 1, 6]);
+});
+
+test('the course picker narrows only a Canvas list', () => {
+  const f = fixture(['app.js', 'tasks.js', 'bulk.js']);
+  f.context.payload = [task(2, { canvas: { course: 'BIO 201' } }), task(1, { canvas: { course: 'CS 150' } }), task(3)];
+  f.run("tasks=payload; currentView='all'; currentCourse='CS 150';");
+  assert.deepEqual(f.json('tasksForCurrentView().map(task=>task.universalId)'), [2, 1, 3]);
+  f.context.currentList = () => ({ canvas: { syncHours: 6 } });
+  assert.deepEqual(f.json('tasksForCurrentView().map(task=>task.universalId)'), [1]);
+});

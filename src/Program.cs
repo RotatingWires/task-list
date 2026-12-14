@@ -226,6 +226,8 @@ Transfer.MapEndpoints(api, connectionString, dataDir, app.Logger);
 var autoBackup = new AutoBackup(Path.Combine(dataDir, "auto-backup.json"), Transfer.FilePrefix,
     (path, cancellationToken) => Transfer.SaveArchive(connectionString, path, app.Logger, cancellationToken), app.Logger);
 autoBackup.MapEndpoints(api);
+var canvasSync = new CanvasSync(connectionString, Path.Combine(dataDir, "canvas-feeds.json"), app.Logger);
+canvasSync.MapEndpoints(api);
 FreshStart.MapEndpoints(api, connectionString, dataDir, app.Logger);
 api.MapGet("/onboarding", () => Results.Ok(new { importReminderPending = Onboarding.Pending(dataDir) }));
 api.MapPost("/onboarding/acknowledge", () =>
@@ -234,34 +236,8 @@ api.MapPost("/onboarding/acknowledge", () =>
     return Results.NoContent();
 });
 
-api.MapGet("/lists", () =>
-{
-    var lists = new List<TaskListInfo>();
-    using var connection = OpenConnection(connectionString);
-    using var command = Sql(connection, """
-        SELECT l.id, l.name, l.description, l.created_at,
-               (SELECT COUNT(*) FROM items i WHERE i.list_id = l.id AND i.parent_display_id IS NULL) AS task_count,
-               l.archived
-        FROM lists l WHERE l.archived = 0 ORDER BY l.id;
-        """);
-    using var reader = command.ExecuteReader();
-    while (reader.Read()) lists.Add(ReadList(reader));
-    return Results.Ok(lists);
-});
-api.MapGet("/lists/archives", () =>
-{
-    var lists = new List<TaskListInfo>();
-    using var connection = OpenConnection(connectionString);
-    using var command = Sql(connection, """
-        SELECT l.id, l.name, l.description, l.created_at,
-               (SELECT COUNT(*) FROM items i WHERE i.list_id = l.id AND i.parent_display_id IS NULL) AS task_count,
-               l.archived
-        FROM lists l WHERE l.archived = 1 ORDER BY l.id;
-        """);
-    using var reader = command.ExecuteReader();
-    while (reader.Read()) lists.Add(ReadList(reader));
-    return Results.Ok(lists);
-});
+api.MapGet("/lists", () => Results.Ok(ReadLists(archived: false)));
+api.MapGet("/lists/archives", () => Results.Ok(ReadLists(archived: true)));
 api.MapGet("/stats", () =>
 {
     using var connection = OpenConnection(connectionString);
@@ -284,7 +260,7 @@ api.MapPost("/lists", (CreateListRequest request) =>
         VALUES ($name, $description, 1, $createdAt);
         SELECT last_insert_rowid();
         """, ("$name", name), ("$description", description), ("$createdAt", now));
-    return Results.Created($"/api/lists/{id}", new TaskListInfo(id, name, description, now, 0, false));
+    return Results.Created($"/api/lists/{id}", new TaskListInfo(id, name, description, now, 0, false, null));
 });
 api.MapPatch("/lists/{id:long}", (long id, UpdateListRequest request) =>
 {
@@ -300,26 +276,26 @@ api.MapPatch("/lists/{id:long}", (long id, UpdateListRequest request) =>
         return Results.BadRequest(new { error = listError });
     if (ListNameExists(connection, name, id)) return Results.BadRequest(new { error = "A list with that name already exists." });
     Execute(connection, "UPDATE lists SET name = $name, description = $description WHERE id = $id;", ("$name", name), ("$description", description), ("$id", id));
-    return Results.Ok(existing with { Name = name, Description = description });
+    return Results.Ok(existing with { Name = name, Description = description, Canvas = canvasSync.Describe(connection, id) });
 });
 api.MapPost("/lists/{id:long}/archive", (long id) =>
 {
     using var connection = OpenConnection(connectionString);
     var existing = GetList(connection, id);
     if (existing is null) return Results.NotFound();
-    if (existing.Archived) return Results.Ok(existing);
+    if (existing.Archived) return Results.Ok(existing with { Canvas = canvasSync.Describe(connection, id) });
     if (ScalarLong(connection, "SELECT COUNT(*) FROM lists WHERE archived = 0;") <= 1) return Results.BadRequest(new { error = "You cannot archive the only active list." });
     Execute(connection, "UPDATE lists SET archived = 1 WHERE id = $id;", ("$id", id));
-    return Results.Ok(existing with { Archived = true });
+    return Results.Ok(existing with { Archived = true, Canvas = canvasSync.Describe(connection, id) });
 });
 api.MapPost("/lists/{id:long}/restore", (long id) =>
 {
     using var connection = OpenConnection(connectionString);
     var existing = GetList(connection, id);
     if (existing is null) return Results.NotFound();
-    if (!existing.Archived) return Results.Ok(existing);
+    if (!existing.Archived) return Results.Ok(existing with { Canvas = canvasSync.Describe(connection, id) });
     Execute(connection, "UPDATE lists SET archived = 0 WHERE id = $id;", ("$id", id));
-    return Results.Ok(existing with { Archived = false });
+    return Results.Ok(existing with { Archived = false, Canvas = canvasSync.Describe(connection, id) });
 });
 api.MapDelete("/lists/{id:long}", (long id) =>
 {
@@ -349,11 +325,7 @@ api.MapGet("/lists/{listId:long}/tasks", (long listId) =>
     if (GetList(connection, listId) is null) return Results.NotFound(new { error = "List not found." });
     var allItems = new List<TaskItem>();
     var byDisplayId = new Dictionary<string, TaskItem>(StringComparer.Ordinal);
-    using (var command = Sql(connection, """
-        SELECT universal_id, list_id, display_id, parent_display_id, title, description, status,
-               created_at, updated_at, completed_at, cancelled_at, reopened_at
-        FROM items WHERE list_id = $listId;
-        """, ("$listId", listId)))
+    using (var command = Sql(connection, $"{ItemSelect} WHERE i.list_id = $listId AND {VisibleItem};", ("$listId", listId)))
     using (var reader = command.ExecuteReader())
     {
         while (reader.Read())
@@ -400,7 +372,7 @@ api.MapPost("/lists/{listId:long}/tasks", (long listId, CreateTaskRequest reques
         """,
         ("$uid", universalId), ("$listId", listId), ("$displayId", displayId), ("$title", title), ("$description", description), ("$createdAt", now), ("$nextNumber", taskNumber + 1));
     transaction.Commit();
-    return Results.Created($"/api/lists/{listId}/items/{displayId}", new TaskItem(universalId, listId, displayId, null, false, title, description, "Open", now, null, null, null, null, []));
+    return Results.Created($"/api/lists/{listId}/items/{displayId}", new TaskItem(universalId, listId, displayId, null, false, title, description, "Open", now, null, null, null, null, null, 0, null, []));
 });
 
 api.MapPost("/lists/{listId:long}/items/{displayId}/subtasks", (long listId, string displayId, CreateTaskRequest request) =>
@@ -432,7 +404,7 @@ api.MapPost("/lists/{listId:long}/items/{displayId}/subtasks", (long listId, str
         """,
         ("$uid", universalId), ("$listId", listId), ("$childDisplayId", childDisplayId), ("$parentDisplayId", displayId), ("$title", title), ("$description", description), ("$createdAt", now), ("$nextNumber", childNumber + 1));
     transaction.Commit();
-    return Results.Created($"/api/lists/{listId}/items/{childDisplayId}", new TaskItem(universalId, listId, childDisplayId, displayId, true, title, description, "Open", now, null, null, null, null, []));
+    return Results.Created($"/api/lists/{listId}/items/{childDisplayId}", new TaskItem(universalId, listId, childDisplayId, displayId, true, title, description, "Open", now, null, null, null, null, null, 0, null, []));
 });
 
 api.MapPatch("/lists/{listId:long}/items/{displayId}", (long listId, string displayId, UpdateTaskRequest request) =>
@@ -441,13 +413,14 @@ api.MapPatch("/lists/{listId:long}/items/{displayId}", (long listId, string disp
     using var connection = OpenConnection(connectionString);
     var existing = GetItem(connection, listId, displayId);
     if (existing is null) return Results.NotFound();
-    var values = BuildUpdatedValues(existing.Title, existing.Description, existing.Status, existing.UpdatedAt, existing.CompletedAt, existing.CancelledAt, existing.ReopenedAt, request);
+    var values = BuildUpdatedValues(existing, request);
     if (values.Error is not null) return Results.BadRequest(new { error = values.Error });
     ApplyItemUpdate(connection, listId, displayId, values);
     return Results.Ok(existing with
     {
         Title = values.Title!, Description = values.Description!, Status = values.Status!,
-        UpdatedAt = values.UpdatedAt, CompletedAt = values.CompletedAt, CancelledAt = values.CancelledAt, ReopenedAt = values.ReopenedAt
+        UpdatedAt = values.UpdatedAt, CompletedAt = values.CompletedAt, CancelledAt = values.CancelledAt, ReopenedAt = values.ReopenedAt,
+        DueAt = values.DueAt, Priority = values.Priority
     });
 });
 
@@ -460,7 +433,7 @@ api.MapPost("/lists/{listId:long}/items/{displayId}/move", (long listId, string 
     var movingRows = new List<MoveItemRow>();
     using (var command = SqlTx(connection, transaction, """
         SELECT universal_id, display_id, parent_display_id, title, description, status,
-               created_at, updated_at, completed_at, cancelled_at, reopened_at, next_child_number
+               created_at, updated_at, completed_at, cancelled_at, reopened_at, next_child_number, due_at, priority
         FROM items
         WHERE list_id = $listId AND (display_id = $displayId OR display_id LIKE $descendantPattern)
         ORDER BY LENGTH(display_id), display_id;
@@ -468,7 +441,7 @@ api.MapPost("/lists/{listId:long}/items/{displayId}/move", (long listId, string 
     using (var reader = command.ExecuteReader())
     {
         while (reader.Read()) movingRows.Add(new MoveItemRow(
-            reader.GetInt64(0), reader.GetString(1), NullableString(reader, 2), reader.GetString(3), reader.IsDBNull(4) ? string.Empty : reader.GetString(4), reader.GetString(5), reader.GetString(6), NullableString(reader, 7), NullableString(reader, 8), NullableString(reader, 9), NullableString(reader, 10), reader.GetInt64(11)));
+            reader.GetInt64(0), reader.GetString(1), NullableString(reader, 2), reader.GetString(3), reader.IsDBNull(4) ? string.Empty : reader.GetString(4), reader.GetString(5), reader.GetString(6), NullableString(reader, 7), NullableString(reader, 8), NullableString(reader, 9), NullableString(reader, 10), reader.GetInt64(11), NullableString(reader, 12), reader.GetInt32(13)));
     }
     if (movingRows.Count == 0) return Results.NotFound(new { error = "Task was not found." });
     var targetNextValue = ScalarTx(connection, transaction, "SELECT next_task_number FROM lists WHERE id = $targetListId AND archived = 0;", ("$targetListId", request.TargetListId));
@@ -483,13 +456,13 @@ api.MapPost("/lists/{listId:long}/items/{displayId}/move", (long listId, string 
         ExecuteTx(connection, transaction, """
             INSERT INTO items
                 (universal_id, list_id, display_id, parent_display_id, title, description, status,
-                 created_at, updated_at, completed_at, cancelled_at, reopened_at, next_child_number)
+                 created_at, updated_at, completed_at, cancelled_at, reopened_at, next_child_number, due_at, priority)
             VALUES
                 ($uid, $targetListId, $displayId, $parentDisplayId, $title, $description, $status,
-                 $createdAt, $updatedAt, $completedAt, $cancelledAt, $reopenedAt, $nextChildNumber);
+                 $createdAt, $updatedAt, $completedAt, $cancelledAt, $reopenedAt, $nextChildNumber, $dueAt, $priority);
             """,
             ("$uid", row.UniversalId), ("$targetListId", request.TargetListId), ("$displayId", newDisplayId), ("$parentDisplayId", newParentDisplayId),
-            ("$title", row.Title), ("$description", row.Description), ("$status", row.Status), ("$createdAt", row.CreatedAt), ("$updatedAt", row.UpdatedAt), ("$completedAt", row.CompletedAt), ("$cancelledAt", row.CancelledAt), ("$reopenedAt", row.ReopenedAt), ("$nextChildNumber", row.NextChildNumber));
+            ("$title", row.Title), ("$description", row.Description), ("$status", row.Status), ("$createdAt", row.CreatedAt), ("$updatedAt", row.UpdatedAt), ("$completedAt", row.CompletedAt), ("$cancelledAt", row.CancelledAt), ("$reopenedAt", row.ReopenedAt), ("$nextChildNumber", row.NextChildNumber), ("$dueAt", row.DueAt), ("$priority", row.Priority));
     }
     ExecuteTx(connection, transaction, "UPDATE lists SET next_task_number = $nextNumber WHERE id = $targetListId;", ("$nextNumber", targetTaskNumber + 1), ("$targetListId", request.TargetListId));
     transaction.Commit();
@@ -580,7 +553,18 @@ api.MapPost("/lists/{listId:long}/import/markdown", async (long listId, HttpRequ
 app.MapFallback("/api/{**path}", () => Results.Json(new { error = "Not found" }, statusCode: StatusCodes.Status404NotFound)).RequireAuthorization();
 app.MapFallbackToFile("index.html").RequireAuthorization();
 _ = autoBackup.RunSchedule(app.Lifetime.ApplicationStopping);
+_ = canvasSync.RunSchedule(app.Lifetime.ApplicationStopping);
 app.Run();
+
+List<TaskListInfo> ReadLists(bool archived)
+{
+    var lists = new List<TaskListInfo>();
+    using var connection = OpenConnection(connectionString);
+    using (var command = Sql(connection, $"{ListSelect} WHERE l.archived = $archived ORDER BY l.id;", ("$archived", archived ? 1 : 0)))
+    using (var reader = command.ExecuteReader())
+        while (reader.Read()) lists.Add(ReadList(reader));
+    return lists.ConvertAll(list => list with { Canvas = canvasSync.Describe(connection, list.Id) });
+}
 
 // Signing in from the home page goes to plain /login.html, like NewsReview; only a deep link keeps a ReturnUrl.
 static string LoginRedirect(RedirectContext<CookieAuthenticationOptions> context) =>
@@ -588,20 +572,23 @@ static string LoginRedirect(RedirectContext<CookieAuthenticationOptions> context
 
 record ImportItem(string Title, string Status, string CreatedAt, object? CompletedAt, int Indent);
 record ImportNode(ImportItem Item, List<ImportNode> Children);
-record TaskListInfo(long Id, string Name, string Description, string CreatedAt, long TaskCount, bool Archived);
+record TaskListInfo(long Id, string Name, string Description, string CreatedAt, long TaskCount, bool Archived, CanvasListInfo? Canvas);
 record CreateListRequest(string? Name, string? Description);
 record UpdateListRequest(string? Name, string? Description);
 record FreshStartRequest(string? Confirmation, Dictionary<string, bool>? Selections);
 record LoginRequest(string? Password);
 record SetupRequest(string? SetupToken, string? Password, string? ConfirmPassword);
 record CreateTaskRequest(string? Title, string? Description);
-record UpdateTaskRequest(string? Title, string? Description, string? Status);
+/// <summary>DueAt: null keeps the due date, an empty string clears it. Priority: null keeps it.</summary>
+record UpdateTaskRequest(string? Title, string? Description, string? Status, string? DueAt, int? Priority);
 record MoveTaskRequest(long TargetListId);
-record MoveItemRow(long UniversalId, string DisplayId, string? ParentDisplayId, string Title, string Description, string Status, string CreatedAt, string? UpdatedAt, string? CompletedAt, string? CancelledAt, string? ReopenedAt, long NextChildNumber);
-record TaskItem(long UniversalId, long ListId, string DisplayId, string? ParentDisplayId, bool IsSubtask, string Title, string Description, string Status, string CreatedAt, string? UpdatedAt, string? CompletedAt, string? CancelledAt, string? ReopenedAt, List<TaskItem> Subtasks);
-record UpdateValues(string? Title, string? Description, string? Status, string? UpdatedAt, string? CompletedAt, string? CancelledAt, string? ReopenedAt, string? Error)
+record MoveItemRow(long UniversalId, string DisplayId, string? ParentDisplayId, string Title, string Description, string Status, string CreatedAt, string? UpdatedAt, string? CompletedAt, string? CancelledAt, string? ReopenedAt, long NextChildNumber, string? DueAt, int Priority);
+record TaskItem(long UniversalId, long ListId, string DisplayId, string? ParentDisplayId, bool IsSubtask, string Title, string Description, string Status, string CreatedAt, string? UpdatedAt, string? CompletedAt, string? CancelledAt, string? ReopenedAt, string? DueAt, int Priority, CanvasTaskInfo? Canvas, List<TaskItem> Subtasks);
+/// <summary>A synced task's Canvas details: CanvasDueAt is Canvas's own date, SyncedDueAt the date the last sync gave the task.</summary>
+record CanvasTaskInfo(string Uid, string Course, string CanvasDueAt, string SyncedDueAt, string Url);
+record UpdateValues(string? Title, string? Description, string? Status, string? UpdatedAt, string? CompletedAt, string? CancelledAt, string? ReopenedAt, string? DueAt, int Priority, string? Error)
 {
-    public static UpdateValues WithError(string error) => new(null, null, null, null, null, null, null, error);
+    public static UpdateValues WithError(string error) => new(null, null, null, null, null, null, null, null, 0, error);
 }
 
 /// <summary>The schema number in PRAGMA user_version; startup and restores refuse anything newer.</summary>

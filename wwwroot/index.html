@@ -65,6 +65,13 @@
         <input id="newTaskTitle" name="title" maxlength="500" autocomplete="off" placeholder="New task..." required>
         <button type="submit">Add Task</button>
       </form>
+      <div id="courseFilterField" class="course-filter" hidden>
+        <span class="field-label" id="courseFilterLabel">Course</span>
+        <div class="menu-wrap">
+          <button type="button" id="courseFilter" class="retro-select combo-select" aria-haspopup="menu" aria-expanded="false" aria-labelledby="courseFilterLabel courseFilterText"><span id="courseFilterText">All courses</span><span class="select-arrow" aria-hidden="true">▼</span></button>
+          <div class="menu-dropdown" role="menu" hidden></div>
+        </div>
+      </div>
     </section>
 
     <section class="panel task-panel skip-target" id="content" tabindex="-1" aria-label="Tasks">
@@ -73,6 +80,9 @@
           <tr>
             <th class="id-col">ID</th>
             <th>Task</th>
+            <th class="course-col" id="courseHeader" hidden>Course</th>
+            <th class="due-col">Due</th>
+            <th class="priority-col">Priority</th>
             <th class="status-col">Status</th>
             <th class="actions-col">Actions</th>
           </tr>
@@ -190,8 +200,23 @@
         <input id="editTitle" maxlength="500" required>
         <label for="editDescription">Description</label>
         <textarea id="editDescription" maxlength="4000" rows="7" placeholder="Optional"></textarea>
+        <div class="field-row">
+          <div>
+            <label for="editDue">Due</label>
+            <input type="datetime-local" id="editDue">
+          </div>
+          <div>
+            <span class="field-label" id="editPriorityLabel">Priority</span>
+            <div class="menu-wrap">
+              <button type="button" id="editPriority" class="retro-select combo-select" aria-haspopup="menu" aria-expanded="false" aria-labelledby="editPriorityLabel editPriorityText"><span id="editPriorityText"></span><span class="select-arrow" aria-hidden="true">▼</span></button>
+              <div class="menu-dropdown" role="menu" hidden></div>
+            </div>
+          </div>
+        </div>
+        <p id="editCanvasNote" class="dialog-note" hidden></p>
       </div>
       <div class="dialog-buttons">
+        <button type="button" id="editCanvasDate" class="dialog-extra" hidden>Use Canvas Date</button>
         <button value="cancel" type="button" id="cancelEdit" data-close="editDialog">Cancel</button>
         <button value="default" type="submit">Save</button>
       </div>
@@ -248,6 +273,12 @@
           <dt>Title</dt><dd id="infoTitle"></dd>
           <dt>Description</dt><dd id="infoDescription" class="description-value"></dd>
           <dt>Status</dt><dd id="infoStatus"></dd>
+          <dt>Priority</dt><dd id="infoPriority"></dd>
+          <dt>Due</dt><dd id="infoDue"></dd>
+          <dt data-canvas-info hidden>Course</dt><dd data-canvas-info hidden id="infoCourse"></dd>
+          <dt data-canvas-info hidden class="has-tooltip" tabindex="0" title="The due date in the Canvas calendar feed, before any correction.">Canvas date</dt><dd data-canvas-info hidden id="infoCanvasDate"></dd>
+          <dt data-canvas-info hidden class="has-tooltip" tabindex="0" title="Canvas: the feed's date as is. Estimated: the feed's date looked copied from an earlier year, so it was moved forward in 52-week steps to keep its weekday. Edited: you set the due date yourself, so syncs leave it alone.">Date source</dt><dd data-canvas-info hidden id="infoDateSource"></dd>
+          <dt data-canvas-info hidden>Canvas</dt><dd data-canvas-info hidden id="infoCanvasLink"></dd>
           <dt class="has-tooltip" tabindex="0" title="Whether this item is a top-level root task or a subtask nested under another item.">Type</dt><dd id="infoType"></dd>
           <dt class="has-tooltip" tabindex="0" title="How many levels below a root task this item sits. Root tasks are depth 0, their direct subtasks are depth 1, and so on.">Nesting depth</dt><dd id="infoNestingDepth"></dd>
           <dt class="has-tooltip" tabindex="0" title="The number of immediate subtasks directly under this item. Deeper nested subtasks are not included.">Direct children</dt><dd id="infoDirectChildren"></dd>
@@ -267,16 +298,46 @@
     </form>
   </dialog>
 
-  <dialog id="listDialog" class="retro-dialog">
-    <form method="dialog" id="listForm">
+  <dialog id="listDialog" class="retro-dialog scroll-dialog">
+    <form method="dialog" id="listForm" class="dialog-form">
       <div class="dialog-title" id="listDialogTitle">Create a List</div>
       <div class="dialog-body">
         <label for="listName">Name</label>
         <input id="listName" maxlength="100" required>
         <label for="listDescription">Description</label>
         <textarea id="listDescription" maxlength="1000" rows="5" placeholder="Optional"></textarea>
+        <label class="check-row"><input type="checkbox" class="retro-check" id="listCanvas"> <span>Sync with Canvas</span></label>
+        <fieldset id="listCanvasOptions" class="canvas-options" hidden>
+          <legend>Canvas</legend>
+          <p class="dialog-note">TaskList downloads your Canvas calendar feed on a schedule and adds each assignment as a task. Syncs never change a task's priority or status, or a title, description, or due date you edited.</p>
+          <label for="listCanvasUrl">Calendar feed URL</label>
+          <div class="inline-row"><input type="url" id="listCanvasUrl" maxlength="2000" autocomplete="off" spellcheck="false" placeholder="https://school.instructure.com/feeds/calendars/user_....ics"><button type="button" id="listCanvasLoad">Load Courses</button></div>
+          <p class="dialog-note">In Canvas, open Calendar and choose Calendar Feed. Anyone with the link can read your calendar, so TaskList keeps it on the server and out of backups.</p>
+          <div class="field-row">
+            <div>
+              <span class="field-label" id="listCanvasEveryLabel">Sync every</span>
+              <div class="menu-wrap">
+                <button type="button" id="listCanvasEvery" class="retro-select combo-select" aria-haspopup="menu" aria-expanded="false" aria-labelledby="listCanvasEveryLabel listCanvasEveryText"><span id="listCanvasEveryText"></span><span class="select-arrow" aria-hidden="true">▼</span></button>
+                <div class="menu-dropdown" role="menu" hidden></div>
+              </div>
+            </div>
+            <div>
+              <label for="listCanvasTerm">Term start (optional)</label>
+              <input type="date" id="listCanvasTerm">
+            </div>
+          </div>
+          <p class="dialog-note">Professors who reuse a course can leave last year's dates in Canvas. TaskList moves a date forward by whole years, keeping its weekday, when it is far behind the rest of its course, or before the term start if you set one (set it when a whole course was copied).</p>
+          <div id="listCanvasCourses" class="canvas-courses" hidden>
+            <div class="canvas-courses-heading"><span>Courses to sync</span><span class="inline-buttons"><button type="button" id="listCanvasAll">All</button><button type="button" id="listCanvasNone">None</button></span></div>
+            <div id="listCanvasCourseList" class="canvas-course-list"></div>
+            <p class="dialog-note">An unchecked course's tasks are hidden from this list and stop updating; check it again to bring them back as they were. Courses new to the feed sync automatically.</p>
+          </div>
+          <p id="listCanvasStatus" class="dialog-note" aria-live="polite"></p>
+        </fieldset>
+        <p id="listCanvasOffNote" class="dialog-note" hidden>Turning sync off keeps this list's tasks as ordinary tasks; they stop updating from Canvas.</p>
+        <div id="listError" class="dialog-error" role="alert"></div>
       </div>
-      <div class="dialog-buttons"><button value="cancel" type="button" id="cancelListEdit" data-close="listDialog">Cancel</button><button value="default" type="submit">Save</button></div>
+      <div class="dialog-buttons"><button value="cancel" type="button" id="cancelListEdit" data-close="listDialog">Cancel</button><button value="default" type="submit" id="saveList">Save</button></div>
     </form>
   </dialog>
 
@@ -326,7 +387,7 @@
       <div class="dialog-title">About TaskList</div>
       <div class="dialog-body">
           <p>A self-hosted task list. Keep tasks and nested subtasks in separate lists, archive lists you are done with, and search everything you have recorded. TaskList records every task change, which TaskList Stats turns into statistics.</p>
-          <p><strong>Tips:</strong> use File &gt; Select... to change several tasks at once, File &gt; Import/Export... to back up everything but your password, and File &gt; Automatic Backups... to save a backup on a schedule. Tasks with dates of "Unknown" were imported from another application and have no date information. MANUAL.md has the full guide.</p>
+          <p><strong>Tips:</strong> use File &gt; Select... to change several tasks at once, File &gt; Import/Export... to back up everything but your password, and File &gt; Automatic Backups... to save a backup on a schedule. Tasks with dates of "Unknown" were imported from another application and have no date information. Click a task to give it a due date and a priority: open tasks are sorted High priority first, then by the nearest due date. To turn a list into your Canvas assignments, check Sync with Canvas in Create a List or Edit List (File &gt; Manage Lists...). MANUAL.md has the full guide.</p>
           <div>about.lehighradio.com<br><span id="aboutVersion">TaskList</span></div>
       </div>
       <div class="dialog-buttons"><button type="button" id="closeAbout" data-close="aboutDialog">OK</button></div>

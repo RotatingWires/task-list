@@ -20,10 +20,14 @@ static class Transfer
         new("universal_ids", "id"),
         new("lists", "id, name, description, next_task_number, created_at, archived"),
         new("deleted_lists", "id, name"),
-        new("items", "universal_id, list_id, display_id, parent_display_id, title, description, status, created_at, updated_at, completed_at, cancelled_at, reopened_at, next_child_number"),
+        new("items", "universal_id, list_id, display_id, parent_display_id, title, description, status, created_at, updated_at, completed_at, cancelled_at, reopened_at, next_child_number, due_at, priority"),
         new("task_events", "id, universal_id, event_type, event_at, from_status, to_status, list_id, display_id, parent_display_id, title, source"),
         new("milestone_notifications", "key, kind, threshold, scope, scope_value, scope_label, reached_at"),
-        new("milestone_notification_counters", "scope_key, total")
+        new("milestone_notification_counters", "scope_key, total"),
+        // Canvas settings and links, but not feed URLs: those stay in data/canvas-feeds.json (src/CanvasSync.cs).
+        new("canvas_lists", "list_id, feed_key, sync_hours, term_start, last_attempt_at, last_success_at, last_error"),
+        new("canvas_skipped_courses", "list_id, course"),
+        new("canvas_assignments", "list_id, canvas_uid, universal_id, course, title, description, canvas_due_at, synced_due_at, url")
     ];
 
     public static void MapEndpoints(RouteGroupBuilder api, string connectionString, string dataDir, ILogger logger)
@@ -69,10 +73,21 @@ static class Transfer
                 !Version.TryParse(manifest.ApplicationVersion, out var version) || version > Version.Parse(AppVersion))
                 throw new InvalidDataException("This is not a supported TaskList backup. Backups from newer TaskList versions require an update first.");
 
-            using var source = OpenDatabase(databasePath, SqliteOpenMode.ReadOnly);
+            // The extracted database is this restore's private copy, so a backup from an older schema is brought up to
+            // date in place, by the same steps startup uses, before it is checked like any other.
+            using var source = OpenDatabase(databasePath, SqliteOpenMode.ReadWrite);
+            int backupSchema;
             using (var versionCommand = Command(source, "PRAGMA user_version;"))
-                if (Convert.ToInt32(versionCommand.ExecuteScalar(), CultureInfo.InvariantCulture) > DatabaseSchema.Version)
-                    throw new InvalidDataException("This backup was made by a newer TaskList version. Update TaskList first.");
+                backupSchema = Convert.ToInt32(versionCommand.ExecuteScalar(), CultureInfo.InvariantCulture);
+            if (backupSchema > DatabaseSchema.Version)
+                throw new InvalidDataException("This backup was made by a newer TaskList version. Update TaskList first.");
+            if (backupSchema < DatabaseSchema.Version)
+            {
+                using (var check = Command(source, "PRAGMA integrity_check;"))
+                    if (!string.Equals(check.ExecuteScalar()?.ToString(), "ok", StringComparison.Ordinal))
+                        throw new InvalidDataException("Backup database failed its integrity check.");
+                Store.UpgradeSchema(source, backupSchema);
+            }
             ValidateDatabase(source);
             var totals = ReadTotals(source);
 

@@ -134,6 +134,10 @@ export function setEditingList(value) { return (editingList = value); }
 export let currentView = 'open';
 /** Other modules change currentView through this; an imported binding is read-only. */
 export function setCurrentView(value) { return (currentView = value); }
+/** The course a Canvas list is narrowed to, or '' for all courses; every list starts with all of them. */
+export let currentCourse = '';
+/** Other modules change currentCourse through this; an imported binding is read-only. */
+export function setCurrentCourse(value) { return (currentCourse = value); }
 export let currentListId = Number(localStorage.getItem('task-list-current-list')) || null;
 /** Other modules change currentListId through this; an imported binding is read-only. */
 export function setCurrentListId(value) { return (currentListId = value); }
@@ -153,6 +157,9 @@ export const hasDeepLink = Number.isSafeInteger(deepLinkUniversalId) && deepLink
 export let pendingDeepLinkDisplayId = null;
 /** Other modules change pendingDeepLinkDisplayId through this; an imported binding is read-only. */
 export function setPendingDeepLinkDisplayId(value) { return (pendingDeepLinkDisplayId = value); }
+
+/** Task priorities, by the number the server stores. */
+export const PRIORITIES = ['None', 'Low', 'Medium', 'High'];
 
 export const PRIMARY_STATUS_ACTION = {
   Open: ['Complete', 'Done'],
@@ -294,6 +301,76 @@ export function scrollAndHighlightTask(displayId, highlight = true) {
     row.classList.add('task-visit-highlight');
     setTimeout(() => row.classList.remove('task-visit-highlight'), 3200);
   });
+}
+
+/** A date-time input's value (local time, to the minute) for a stored timestamp, or '' for none. */
+export function toDateTimeInput(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = number => String(number).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** "today", "tomorrow", "in 3 days", "2 days ago": how far a date is from today, by calendar day. */
+export function relativeDay(date) {
+  const startOf = value => new Date(value.getFullYear(), value.getMonth(), value.getDate());
+  const days = Math.round((startOf(date) - startOf(new Date())) / 86400000);
+  if (days === 0) return 'today';
+  if (days === 1) return 'tomorrow';
+  if (days === -1) return 'yesterday';
+  return days > 0 ? `in ${days} days` : `${-days} days ago`;
+}
+
+/**
+ * A retro-select combo box (button.combo-select and the menu after it) whose choices can change, such as the course
+ * picker. choose(value) runs when one is picked; show(value, label) marks the current one.
+ */
+export function choiceMenu(button, choose) {
+  const menu = button.nextElementSibling;
+  let current = null;
+  const close = () => {
+    menu.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+  };
+  const mark = () => {
+    for (const item of menu.children) {
+      const checked = item.dataset.value === current;
+      item.setAttribute('aria-checked', checked ? 'true' : 'false');
+      item.firstElementChild.textContent = checked ? '•' : '';
+    }
+  };
+  button.addEventListener('click', event => {
+    event.stopPropagation();
+    const willOpen = menu.hidden;
+    menu.hidden = !willOpen;
+    button.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  });
+  document.addEventListener('click', event => { if (!button.parentElement.contains(event.target)) close(); });
+  button.closest('dialog')?.addEventListener('close', close);
+  return {
+    setChoices(choices) {
+      menu.replaceChildren(...choices.map(([value, label]) => {
+        const item = el('button');
+        item.setAttribute('role', 'menuitemradio');
+        item.dataset.value = String(value);
+        item.append(el('span', 'menu-check'), el('span', 'menu-label', label));
+        item.addEventListener('click', event => {
+          event.stopPropagation();
+          close();
+          button.focus();
+          choose(value);
+        });
+        return item;
+      }));
+      mark();
+    },
+    show(value, label) {
+      current = String(value);
+      button.firstElementChild.textContent = label;
+      mark();
+    }
+  };
 }
 
 export function formatDate(value) {

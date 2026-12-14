@@ -17,6 +17,8 @@ class Element {
   set textContent(value) { this._text = String(value); this.children = []; }
   get textContent() { return this._text + this.children.map(child => child.textContent ?? String(child)).join(''); }
   get firstElementChild() { return this.children[0]; }
+  // A combo box's menu is the element after its button.
+  get nextElementSibling() { return (this._next ??= new Element()); }
   append(...children) { for (const child of children) { if (child && typeof child === 'object') child.parentElement = this; this.children.push(child); } }
   prepend(...children) { this.children.unshift(...children); }
   replaceChildren(...children) { this._text = ''; this.children = []; this.append(...children); }
@@ -65,7 +67,7 @@ function fixture(files = ['milestones.js']) {
     localStorage: { getItem: () => null, setItem() {} },
     location: { pathname: '/', search: '' }, navigator: {},
     setTimeout, clearTimeout, AbortSignal,
-    closeFileMenu() {}, closeViewMenu() {},
+    closeFileMenu() {}, closeViewMenu() {}, currentList: () => null,
   });
   context.window = context;
   const run = source => vm.runInContext(source, context);

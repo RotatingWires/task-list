@@ -15,8 +15,12 @@ import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
+import re
 
 import test_fresh_start
+
+# The schema number the build writes: DatabaseSchema.Version in Store.cs.
+SCHEMA_VERSION = int(re.search(r"public const int Version = (\d+);", (Path(__file__).resolve().parents[1] / "src" / "Store.cs").read_text())[1])
 
 ROOT = Path(__file__).resolve().parents[1]
 DLL = ROOT / "bin" / "Debug" / "net10.0" / "TaskList.dll"
@@ -55,7 +59,7 @@ class DataFolderTests(unittest.TestCase):
         self.run_server()
         database = self.root / "data" / "tasklist.db"
         self.assertTrue(database.exists())
-        self.assertEqual(self.user_version(database), 1)
+        self.assertEqual(self.user_version(database), SCHEMA_VERSION)
 
     def test_renames_the_old_database_file_and_keeps_its_data(self):
         self.run_server()
@@ -105,7 +109,7 @@ class BackupCheckTests(test_fresh_start.ServerTestCase):
 
     def test_export_records_checksum_and_schema_version(self):
         manifest, database = self.export()
-        self.assertEqual(manifest["schemaVersion"], 1)
+        self.assertEqual(manifest["schemaVersion"], SCHEMA_VERSION)
         self.assertEqual(manifest["sha256"], hashlib.sha256(database).hexdigest())
 
     def test_restore_refuses_a_database_that_does_not_match_its_checksum(self):

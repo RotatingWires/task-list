@@ -257,11 +257,18 @@ input.task-selection-check { margin: 0 8px 0 0; vertical-align: middle; }
 }
 
 #newTaskForm { display: flex; flex: 1 1 420px; gap: 6px; }
+/* A Canvas list's course picker, beside New task. */
+.course-filter { display: flex; align-items: center; gap: 6px; flex: 0 1 260px; }
+.course-filter[hidden] { display: none; }
+.course-filter .menu-wrap { flex: 1; min-width: 0; }
 
 input[type="text"],
 input[type="password"],
 input[type="time"],
 input[type="number"],
+input[type="url"],
+input[type="date"],
+input[type="datetime-local"],
 input:not([type]),
 textarea,
 select {
@@ -292,6 +299,8 @@ textarea::placeholder {
 textarea {
   resize: vertical;
   line-height: 1.35;
+  /* Keeps a few lines even in a scrolling dialog body (Create a List), which would otherwise squeeze it to one. */
+  min-height: 6em;
 }
 
 #newTaskTitle { flex: 1; }
@@ -342,6 +351,16 @@ button:active {
 .task-table tr.status-cancelled .task-title { text-decoration: line-through; color: var(--muted); font-style: italic; }
 .id-col { width: 80px; }
 .status-col { width: 100px; }
+.course-col { width: 120px; }
+.due-col { width: 165px; }
+.priority-col { width: 80px; }
+.task-due small { display: block; font-size: 12px; color: var(--muted); }
+.task-due.overdue { color: var(--status-open); font-weight: 700; }
+/* Est.: Canvas's date looked copied from an earlier year and was moved forward. Edited: the user set the date. */
+.date-tag { display: inline-block; margin-left: 4px; padding: 0 4px; font-size: 11px; font-weight: 400; color: var(--ink); background: var(--note); border: 1px solid var(--shadow); }
+.priority-1 { color: var(--priority-low); }
+.priority-2 { color: var(--priority-medium); font-weight: 700; }
+.priority-3 { color: var(--priority-high); font-weight: 700; }
 .actions-col { width: 190px; }
 .task-actions {
   white-space: normal;
@@ -445,8 +464,10 @@ button:active {
 .auto-backup-schedule { display: flex; flex-wrap: wrap; gap: 10px; }
 .auto-backup-schedule > div { display: grid; gap: 4px; flex: 1 1 140px; }
 .auto-backup-schedule > div[hidden] { display: none; }
-/* Win95 combo boxes: a sunken field like the Time box beside them, with a raised arrow button that presses in. */
-.auto-backup-schedule .retro-select {
+/* Win95 combo boxes: a sunken field like the Time box beside them, with a raised arrow button that presses in. TaskList's
+   other combo boxes (Edit Task's priority, the course picker, Canvas sync timing) use the same look. */
+.auto-backup-schedule .retro-select,
+.retro-select.combo-select {
   min-width: 0;
   padding: 2px 2px 2px 7px;
   align-items: stretch;
@@ -457,8 +478,10 @@ button:active {
   border-bottom-color: var(--light-edge);
   box-shadow: none;
 }
-.auto-backup-schedule .retro-select > span:first-child { align-self: center; }
-.auto-backup-schedule .select-arrow {
+.auto-backup-schedule .retro-select > span:first-child,
+.combo-select > span:first-child { align-self: center; }
+.auto-backup-schedule .select-arrow,
+.combo-select .select-arrow {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -471,7 +494,9 @@ button:active {
   border-bottom: 2px solid var(--dark-edge);
 }
 .auto-backup-schedule .retro-select[aria-expanded="true"] .select-arrow,
-.auto-backup-schedule .retro-select:active .select-arrow {
+.auto-backup-schedule .retro-select:active .select-arrow,
+.combo-select[aria-expanded="true"] .select-arrow,
+.combo-select:active .select-arrow {
   border-top-color: var(--dark-edge);
   border-left-color: var(--dark-edge);
   border-right-color: var(--light-edge);
@@ -485,6 +510,38 @@ button:active {
 .auto-backup-error { color: var(--error); font-weight: 700; }
 .auto-backup-error:empty { display: none; }
 .dialog-buttons > .dialog-extra { margin-right: auto; }
+.dialog-buttons > .dialog-extra[hidden] { display: none; }
+/* Fields side by side in a dialog (Edit Task's due date and priority, Canvas sync timing), wrapping on narrow screens. */
+.field-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.field-row > div { display: grid; gap: 4px; flex: 1 1 160px; min-width: 0; }
+.dialog-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.dialog-note:empty { display: none; }
+.dialog-error { color: var(--error); font-weight: 700; }
+.dialog-error:empty { display: none; }
+.check-row { display: flex; align-items: center; gap: 6px; width: max-content; max-width: 100%; }
+.inline-row { display: flex; gap: 6px; }
+.inline-row > input { flex: 1; min-width: 0; }
+.inline-buttons { display: flex; gap: 6px; }
+/* Create a List / Edit List: the Canvas options appear only while Sync with Canvas is checked. */
+.canvas-options { display: grid; gap: 7px; min-width: 0; margin: 0; padding: 6px 10px 10px; border: 2px groove var(--light-edge); }
+.canvas-options[hidden] { display: none; }
+.canvas-courses { display: grid; gap: 6px; }
+.canvas-courses[hidden] { display: none; }
+.canvas-courses-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.canvas-course-list {
+  max-height: 200px;
+  overflow-y: auto;
+  background: var(--surface);
+  border-top: 2px solid var(--dark-edge);
+  border-left: 2px solid var(--dark-edge);
+  border-right: 2px solid var(--light-edge);
+  border-bottom: 2px solid var(--light-edge);
+}
+.canvas-course-list label { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px dotted var(--divider); }
+.canvas-course-list label:last-child { border-bottom: 0; }
+.canvas-course-meta { margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; }
+/* A course with nothing due in the last two months is probably over. */
+.canvas-course-old .canvas-course-meta { color: var(--error); }
 /* Fresh Start copies NewsReview's Fresh start dialog: size, frame, title bar, footer, and Win95 check boxes. */
 .fresh-start-dialog {
   width: min(620px, calc(100vw - 24px));
@@ -586,6 +643,9 @@ input.retro-check:focus-visible { outline: 1px dotted var(--ink); outline-offset
   .task-table td { border: 0; padding: 3px 0; }
   .task-table td[data-label="ID"] { font-weight: 700; color: var(--link); }
   .task-table td[data-label="Status"] { font-size: 12px; }
+  .task-table td:is([data-label="Course"], [data-label="Due"], [data-label="Priority"]):empty { display: none; }
+  .task-table td:is([data-label="Course"], [data-label="Due"], [data-label="Priority"])::before { content: attr(data-label) ": "; color: var(--muted); font-weight: 400; }
+  .task-due small { display: inline; margin-left: 6px; }
   .task-actions { margin-top: 6px; }
   .actions-col { width: auto; }
   .statusbar {

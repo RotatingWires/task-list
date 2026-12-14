@@ -36,6 +36,9 @@
   --placeholder: #777;
   --status-open: #e02d04;
   --status-closed: #02bd34;
+  --priority-high: #c00000;
+  --priority-medium: #8a5a00;
+  --priority-low: #000080;
   /* TaskList colors that stay the same in both themes. */
   --milestone-backdrop: rgba(0, 0, 0, .32);
   --milestone-shadow: rgba(0, 0, 0, .38);
@@ -85,4 +88,7 @@
   --placeholder: #a8a8a8;
   --status-open: #ff6b4a;
   --status-closed: #56dc78;
+  --priority-high: #ff7b7b;
+  --priority-medium: #ffc861;
+  --priority-low: #91adff;
 }

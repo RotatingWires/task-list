@@ -1,10 +1,27 @@
-/* Task rendering and actions: edit, subtasks, folding, move, and the Task Information metrics. */
-import { $, $$, PRIMARY_STATUS_ACTION, api, cancelEdit, cancelMove, cancelSubtask, clearDeepLink, confirmAction, currentListId, currentView, editDescription, editDialog, editForm, editTaskId, editTitle, editingItem, el, emptyState, findItemByDisplayId, formatDate, infoCancelled, infoCompleted, infoCreated, infoDescription, infoDialog, infoParentTask, infoParentTaskRow, infoReopened, infoStatus, infoTaskId, infoTitle, infoUniversalId, infoUpdated, jsonApi, lists, moveDialog, moveForm, moveListButton, moveListDropdown, moveListLabel, moveNote, moveSelectedTasks, moveTargetListId, moveTaskId, movingItem, newTaskForm, newTaskTitle, pendingDeepLinkDisplayId, scrollAndHighlightTask, setCurrentView, setEditingItem, setMoveTargetListId, setMovingItem, setPendingDeepLinkDisplayId, setStatus, setSubtaskParent, setTasks, subtaskDescription, subtaskDialog, subtaskForm, subtaskParent, subtaskParentId, subtaskTitle, taskCount, taskList, tasks, viewChoices } from './app.js';
+/* Task rendering and actions: sort order and the course picker, edit (with due date and priority), subtasks, folding, move, and the Task Information metrics. */
+import { $, $$, PRIMARY_STATUS_ACTION, PRIORITIES, api, cancelEdit, cancelMove, cancelSubtask, choiceMenu, clearDeepLink, confirmAction, currentCourse, currentListId, currentView, editDescription, editDialog, editForm, editTaskId, editTitle, editingItem, el, emptyState, findItemByDisplayId, formatDate, infoCancelled, infoCompleted, infoCreated, infoDescription, infoDialog, infoParentTask, infoParentTaskRow, infoReopened, infoStatus, infoTaskId, infoTitle, infoUniversalId, infoUpdated, jsonApi, lists, moveDialog, moveForm, moveListButton, moveListDropdown, moveListLabel, moveNote, moveSelectedTasks, moveTargetListId, moveTaskId, movingItem, newTaskForm, newTaskTitle, pendingDeepLinkDisplayId, relativeDay, scrollAndHighlightTask, setCurrentCourse, setCurrentView, setEditingItem, setMoveTargetListId, setMovingItem, setPendingDeepLinkDisplayId, setStatus, setSubtaskParent, setTasks, subtaskDescription, subtaskDialog, subtaskForm, subtaskParent, subtaskParentId, subtaskTitle, taskCount, taskList, tasks, toDateTimeInput, viewChoices } from './app.js';
 import { bulkMoveItems, clearTaskSelection, configureTaskSelection, pruneTaskSelection, requestBulkAction, selectedSubtreeRoots, selectedTaskSummary, selectionMode, setBulkMoveItems, updateBulkToolbar } from './bulk.js';
-import { refreshListCounts } from './lists.js';
+import { currentList, refreshListCounts } from './lists.js';
 import { closeViewMenu } from './ui.js';
 
 const TASK_ACTION_HOLD_MS = 800;
+
+const courseHeader = $('#courseHeader');
+const courseFilterField = $('#courseFilterField');
+const courseFilter = choiceMenu($('#courseFilter'), course => {
+  clearTaskSelection();
+  setCurrentCourse(course);
+  renderTasks();
+});
+const editDue = $('#editDue');
+const editCanvasNote = $('#editCanvasNote');
+const editCanvasDate = $('#editCanvasDate');
+let editPriorityValue = 0;
+const editPriority = choiceMenu($('#editPriority'), value => {
+  editPriorityValue = value;
+  editPriority.show(value, PRIORITIES[value]);
+});
+editPriority.setChoices(PRIORITIES.map((label, value) => [value, label]).reverse());
 
 // Tasks whose subtasks are folded away, by Universal ID (kept when a task moves to another list), saved in this browser.
 const FOLDED_KEY = 'task-list-folded';
@@ -60,17 +77,42 @@ export async function loadTasks() {
   }
 }
 
+/** Whether the current list syncs with Canvas, which adds the Course column and the course picker. */
+function isCanvasList() {
+  return Boolean(currentList()?.canvas);
+}
+
+/**
+ * The root tasks to show: the current view, narrowed to the chosen course on a Canvas list, High priority first, then
+ * the nearest due date, then the server's order (newest task first). Subtasks stay in their own order.
+ */
 export function tasksForCurrentView() {
-  if (currentView === 'open') return tasks.filter(task => task.status === 'Open');
-  if (currentView === 'done') return tasks.filter(task => task.status === 'Done');
-  return tasks;
+  let visible = tasks;
+  if (currentView === 'open') visible = visible.filter(task => task.status === 'Open');
+  else if (currentView === 'done') visible = visible.filter(task => task.status === 'Done');
+  if (currentCourse && isCanvasList()) visible = visible.filter(task => task.canvas?.course === currentCourse);
+  const due = task => task.dueAt ? Date.parse(task.dueAt) : Infinity;
+  return visible.toSorted((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || due(a) - due(b));
+}
+
+/** The course picker lists the courses of the current Canvas list's tasks, and is hidden for other lists. */
+function updateCourseFilter() {
+  const canvas = isCanvasList();
+  courseFilterField.hidden = !canvas;
+  courseHeader.hidden = !canvas;
+  if (!canvas) return;
+  const courses = [...new Set(tasks.map(task => task.canvas?.course).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  if (currentCourse && !courses.includes(currentCourse)) setCurrentCourse('');
+  courseFilter.setChoices([['', 'All courses'], ...courses.map(course => [course, course])]);
+  courseFilter.show(currentCourse, currentCourse || 'All courses');
 }
 
 export function renderTasks() {
+  updateCourseFilter();
   const visibleTasks = tasksForCurrentView();
   taskList.replaceChildren();
   emptyState.hidden = visibleTasks.length > 0;
-  emptyState.textContent = currentView === 'all' ? 'No tasks.' : `No ${currentView} tasks.`;
+  emptyState.textContent = (currentView === 'all' ? 'No tasks' : `No ${currentView} tasks`) + (currentCourse && isCanvasList() ? ` in ${currentCourse}.` : '.');
 
   for (const task of visibleTasks)
     appendTaskTree(task, 0);
@@ -180,6 +222,27 @@ function createTaskRow(item, depth) {
     titleCell.append(titleContent);
   }
 
+  const courseCell = el('td', '', item.canvas?.course ?? '');
+  courseCell.dataset.label = 'Course';
+
+  const dueCell = el('td', 'task-due');
+  dueCell.dataset.label = 'Due';
+  if (item.dueAt) {
+    const due = new Date(item.dueAt);
+    if (item.status === 'Open' && due < new Date()) dueCell.classList.add('overdue');
+    dueCell.append(due.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
+    const source = canvasDateSource(item);
+    if (source !== 'Canvas' && source !== null) {
+      const tag = el('span', 'date-tag', source === 'Edited' ? 'Edited' : 'Est.');
+      tag.title = `Canvas says ${formatDate(item.canvas.canvasDueAt)}`;
+      dueCell.append(tag);
+    }
+    dueCell.append(el('small', '', relativeDay(due)));
+  }
+
+  const priorityCell = el('td', `priority-${item.priority ?? 0}`, item.priority ? PRIORITIES[item.priority] : '');
+  priorityCell.dataset.label = 'Priority';
+
   const statusCell = el('td');
   statusCell.dataset.label = 'Status';
   statusCell.textContent = item.status;
@@ -190,7 +253,7 @@ function createTaskRow(item, depth) {
   // No Edit button: select the row to edit it.
   actionsCell.append(createTaskSplitAction(item));
 
-  row.append(idCell, titleCell, statusCell, actionsCell);
+  row.append(idCell, titleCell, ...(isCanvasList() ? [courseCell] : []), dueCell, priorityCell, statusCell, actionsCell);
   configureTaskSelection(row, item);
   // A click on a row opens Edit, like SpendTracker's entries; in selection mode it selects instead. A drag (to select
   // text and copy it) is not a click.
@@ -426,8 +489,23 @@ function createTaskSplitAction(item) {
   const actions = [['Add Subtask', () => openSubtaskDialog(item)]];
   if (item.status !== 'Cancelled') actions.push(['Cancel', () => updateItem(item, { status: 'Cancelled' })]);
   actions.push(['Move...', () => openMove(item), lists.length <= 1], ['Delete', () => deleteItem(item)]);
-  return createSplitAction(primaryLabel, activatePrimary, actions,
+  const group = createSplitAction(primaryLabel, activatePrimary, actions,
     `More actions for task #${item.displayId}`, Boolean(primaryStatus));
+
+  // Priority, highest first, so a task can be moved up the list without opening Edit.
+  const separator = el('div', 'menu-separator');
+  separator.setAttribute('role', 'separator');
+  const heading = el('div', 'menu-heading', 'Priority');
+  heading.setAttribute('role', 'presentation');
+  const choices = PRIORITIES.map((label, priority) => {
+    const button = taskActionMenuButton(label, () => updateItem(item, { priority }));
+    button.setAttribute('role', 'menuitemradio');
+    button.setAttribute('aria-checked', priority === (item.priority ?? 0) ? 'true' : 'false');
+    button.firstElementChild.textContent = priority === (item.priority ?? 0) ? '•' : '';
+    return button;
+  }).reverse();
+  group.querySelector('.task-action-dropdown').append(separator, heading, ...choices);
+  return group;
 }
 
 export function createSplitAction(primaryLabel, activatePrimary, actions, menuLabel, hold = true, disabled = false) {
@@ -548,11 +626,33 @@ async function updateItem(item, changes) {
   }
 }
 
+/**
+ * Where a Canvas task's due date comes from: 'Canvas' (the feed's date), 'Estimated' (the feed's date was moved forward
+ * from an earlier year), or 'Edited' (set in TaskList, so syncs leave it alone); null for other tasks.
+ */
+function canvasDateSource(item) {
+  if (!item.canvas) return null;
+  if (item.dueAt !== item.canvas.syncedDueAt) return 'Edited';
+  return item.canvas.syncedDueAt === item.canvas.canvasDueAt ? 'Canvas' : 'Estimated';
+}
+
 function openEdit(item) {
   setEditingItem(item);
   editTaskId.textContent = `#${item.displayId}`;
   editTitle.value = item.title;
   editDescription.value = item.description ?? '';
+  editDue.value = toDateTimeInput(item.dueAt);
+  editDue.dataset.initial = editDue.value;
+  editPriorityValue = item.priority ?? 0;
+  editPriority.show(editPriorityValue, PRIORITIES[editPriorityValue]);
+  const source = canvasDateSource(item);
+  editCanvasNote.hidden = !item.canvas;
+  editCanvasNote.textContent = !item.canvas ? ''
+    : `From Canvas (${item.canvas.course}). Canvas says it is due ${formatDate(item.canvas.canvasDueAt)}.`
+      + (source === 'Estimated' ? ' That date looks copied from an earlier year, so TaskList moved it forward.' : '')
+      + (source === 'Edited' ? ' You changed the due date, so syncs leave it alone.' : '');
+  editCanvasDate.hidden = !item.canvas;
+  editCanvasDate.disabled = source !== 'Edited';
   editDialog.showModal();
   editTitle.focus();
   editTitle.select();
@@ -566,10 +666,29 @@ editForm.addEventListener('submit', async event => {
   if (!title) return;
 
   const item = editingItem;
-  const description = editDescription.value.trim();
+  const changes = { title, description: editDescription.value.trim(), priority: editPriorityValue };
+  // The box shows minutes only, so the due date is sent only when it was changed: an untouched Canvas date keeps its
+  // exact value and keeps following Canvas.
+  if (editDue.value !== editDue.dataset.initial) changes.dueAt = editDue.value ? new Date(editDue.value).toISOString() : '';
   editDialog.close();
   setEditingItem(null);
-  await updateItem(item, { title, description });
+  await updateItem(item, changes);
+});
+
+editCanvasDate.addEventListener('click', async () => {
+  const item = editingItem;
+  if (!item) return;
+  editDialog.close();
+  setEditingItem(null);
+  setStatus(`Updating #${item.displayId}...`);
+  try {
+    const updatedItem = await api(`${itemEndpoint(item)}/canvas-date`, { method: 'POST' });
+    if (!applyUpdatedItem(tasks, updatedItem)) await loadTasks();
+    else renderTasks();
+    setStatus('Ready');
+  } catch (error) {
+    setStatus(`Error: ${error.message}`);
+  }
 });
 
 cancelEdit.addEventListener('click', () => {
@@ -850,6 +969,22 @@ export function openInfo(item, sourceItems = tasks, highlightDescription = false
   infoTitle.textContent = item.title;
   infoDescription.textContent = item.description || '—';
   infoStatus.textContent = item.status;
+  $('#infoPriority').textContent = PRIORITIES[item.priority ?? 0];
+  $('#infoDue').textContent = formatDate(item.dueAt);
+  for (const row of $$('#infoDialog [data-canvas-info]')) row.hidden = !item.canvas;
+  if (item.canvas) {
+    $('#infoCourse').textContent = item.canvas.course;
+    $('#infoCanvasDate').textContent = formatDate(item.canvas.canvasDueAt);
+    $('#infoDateSource').textContent = { Canvas: 'Canvas', Estimated: 'Estimated from an earlier year', Edited: 'Edited by you' }[canvasDateSource(item)];
+    const link = $('#infoCanvasLink');
+    if (item.canvas.url) {
+      const anchor = el('a', '', 'Open in Canvas');
+      anchor.href = item.canvas.url;
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+      link.replaceChildren(anchor);
+    } else link.textContent = '—';
+  }
   $('#infoType').textContent = item.parentDisplayId ? 'Subtask' : 'Root task';
   $('#infoNestingDepth').textContent = String(Math.max(0, String(item.displayId).split('.').length - 1));
   $('#infoDirectChildren').textContent = hierarchy.directChildren.toLocaleString();

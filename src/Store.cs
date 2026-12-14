@@ -10,6 +10,26 @@ static class Store
 {
     // Enforced here as well as by the page's maxlength, like SpendTracker.
     internal const int MaxListNameLength = 100, MaxListDescriptionLength = 1000, MaxTaskTitleLength = 500, MaxTaskDescriptionLength = 4000;
+    /// <summary>Priorities are 0 (none), 1 (low), 2 (medium), and 3 (high).</summary>
+    internal const int MaxPriority = 3;
+
+    /// <summary>Every task column ReadItem reads, with the task's Canvas link when it has one; callers add WHERE.</summary>
+    internal const string ItemSelect = """
+        SELECT i.universal_id, i.list_id, i.display_id, i.parent_display_id, i.title, i.description, i.status,
+               i.created_at, i.updated_at, i.completed_at, i.cancelled_at, i.reopened_at, i.due_at, i.priority,
+               a.canvas_uid, a.course, a.canvas_due_at, a.synced_due_at, a.url
+        FROM items i LEFT JOIN canvas_assignments a ON a.universal_id = i.universal_id
+        """;
+
+    /// <summary>
+    /// True for a task in items i that is not left out of its Canvas list: tasks of a course unchecked in Edit List
+    /// stay in the database, hidden from the list, its task count, and search, until the course is checked again.
+    /// </summary>
+    internal const string VisibleItem = """
+        NOT EXISTS (SELECT 1 FROM canvas_assignments link
+                    JOIN canvas_skipped_courses skipped ON skipped.list_id = link.list_id AND skipped.course = link.course
+                    WHERE link.universal_id = i.universal_id)
+        """;
 
     internal static string? TooLong(string label, string value, int maxLength) =>
         value.Length > maxLength ? $"{label} must be {maxLength} characters or fewer." : null;
@@ -105,18 +125,66 @@ static class Store
         }
 
         TaskEventBackfill.Run(connection, null);
-
-        if (schemaVersion < DatabaseSchema.Version)
-        {
-            using var stamp = Sql(connection, $"PRAGMA user_version = {DatabaseSchema.Version};");
-            stamp.ExecuteNonQuery();
-        }
+        UpgradeSchema(connection, schemaVersion);
 
         using var ensureDefault = Sql(connection, """
             INSERT INTO lists (name, description, next_task_number, created_at)
             SELECT 'Tasks', '', 1, $createdAt WHERE NOT EXISTS (SELECT 1 FROM lists);
             """, ("$createdAt", DateTimeOffset.UtcNow.ToString("O")));
         ensureDefault.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// The numbered schema steps after version 1, then the new number in PRAGMA user_version. Startup runs them on the
+    /// live database, and a restore runs them on its private copy of an older backup before checking it.
+    /// </summary>
+    internal static void UpgradeSchema(SqliteConnection connection, int schemaVersion)
+    {
+        if (schemaVersion < 2)
+        {
+            // Version 2: due dates and priorities on every task, and lists that sync assignments from a Canvas calendar
+            // feed (src/CanvasSync.cs). A Canvas task's link keeps what the feed last said, so a sync can tell the
+            // user's own edits from Canvas's changes. Deleting or moving the task clears the link's universal_id, so
+            // the assignment is never added again.
+            using var step = Sql(connection, """
+                ALTER TABLE items ADD COLUMN due_at TEXT NULL;
+                ALTER TABLE items ADD COLUMN priority INTEGER NOT NULL DEFAULT 0 CHECK(priority BETWEEN 0 AND 3);
+
+                CREATE TABLE canvas_lists (
+                    list_id INTEGER PRIMARY KEY REFERENCES lists(id) ON DELETE CASCADE,
+                    feed_key TEXT NOT NULL UNIQUE,
+                    sync_hours INTEGER NOT NULL CHECK(sync_hours IN (1, 6, 24)),
+                    term_start TEXT NULL,
+                    last_attempt_at TEXT NULL,
+                    last_success_at TEXT NULL,
+                    last_error TEXT NULL
+                );
+                CREATE TABLE canvas_skipped_courses (
+                    list_id INTEGER NOT NULL REFERENCES canvas_lists(list_id) ON DELETE CASCADE,
+                    course TEXT NOT NULL,
+                    PRIMARY KEY (list_id, course)
+                );
+                CREATE TABLE canvas_assignments (
+                    list_id INTEGER NOT NULL REFERENCES canvas_lists(list_id) ON DELETE CASCADE,
+                    canvas_uid TEXT NOT NULL,
+                    universal_id INTEGER NULL UNIQUE REFERENCES items(universal_id) ON DELETE SET NULL,
+                    course TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    canvas_due_at TEXT NOT NULL,
+                    synced_due_at TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    PRIMARY KEY (list_id, canvas_uid)
+                );
+                """);
+            step.ExecuteNonQuery();
+        }
+
+        if (schemaVersion < DatabaseSchema.Version)
+        {
+            using var stamp = Sql(connection, $"PRAGMA user_version = {DatabaseSchema.Version};");
+            stamp.ExecuteNonQuery();
+        }
     }
 
     internal static void EnsureTaskEventSchema(SqliteConnection connection)
@@ -282,15 +350,18 @@ static class Store
 
     internal static TaskListInfo? GetList(SqliteConnection connection, long id)
     {
-        using var command = Sql(connection, """
-            SELECT l.id, l.name, l.description, l.created_at,
-                   (SELECT COUNT(*) FROM items i WHERE i.list_id = l.id AND i.parent_display_id IS NULL) AS task_count,
-                   l.archived FROM lists l WHERE l.id = $id;
-            """, ("$id", id));
+        using var command = Sql(connection, $"{ListSelect} WHERE l.id = $id;", ("$id", id));
         using var reader = command.ExecuteReader();
         return reader.Read() ? ReadList(reader) : null;
     }
-    internal static TaskListInfo ReadList(SqliteDataReader reader) => new(reader.GetInt64(0), reader.GetString(1), reader.IsDBNull(2) ? string.Empty : reader.GetString(2), reader.GetString(3), reader.GetInt64(4), reader.GetInt64(5) != 0);
+    /// <summary>The list columns ReadList reads; the task count is root tasks that are not left out of a Canvas list.</summary>
+    internal const string ListSelect = $"""
+        SELECT l.id, l.name, l.description, l.created_at,
+               (SELECT COUNT(*) FROM items i WHERE i.list_id = l.id AND i.parent_display_id IS NULL AND {VisibleItem}) AS task_count,
+               l.archived
+        FROM lists l
+        """;
+    internal static TaskListInfo ReadList(SqliteDataReader reader) => new(reader.GetInt64(0), reader.GetString(1), reader.IsDBNull(2) ? string.Empty : reader.GetString(2), reader.GetString(3), reader.GetInt64(4), reader.GetInt64(5) != 0, null);
     internal static bool ListNameExists(SqliteConnection connection, string name, long? excludingId)
     {
         var sql = excludingId is null ? "SELECT EXISTS(SELECT 1 FROM lists WHERE name = $name COLLATE NOCASE);" : "SELECT EXISTS(SELECT 1 FROM lists WHERE name = $name COLLATE NOCASE AND id <> $id);";
@@ -303,48 +374,64 @@ static class Store
         Execute(connection, """
             UPDATE items SET title = $title, description = $description, status = $status,
                 updated_at = $updatedAt, completed_at = $completedAt,
-                cancelled_at = $cancelledAt, reopened_at = $reopenedAt
+                cancelled_at = $cancelledAt, reopened_at = $reopenedAt,
+                due_at = $dueAt, priority = $priority
             WHERE list_id = $listId AND display_id = $displayId;
             """,
-            ("$title", values.Title), ("$description", values.Description), ("$status", values.Status), ("$updatedAt", values.UpdatedAt), ("$completedAt", values.CompletedAt), ("$cancelledAt", values.CancelledAt), ("$reopenedAt", values.ReopenedAt), ("$listId", listId), ("$displayId", displayId));
+            ("$title", values.Title), ("$description", values.Description), ("$status", values.Status), ("$updatedAt", values.UpdatedAt), ("$completedAt", values.CompletedAt), ("$cancelledAt", values.CancelledAt), ("$reopenedAt", values.ReopenedAt), ("$dueAt", values.DueAt), ("$priority", values.Priority), ("$listId", listId), ("$displayId", displayId));
     }
-    internal static UpdateValues BuildUpdatedValues(string oldTitle, string oldDescription, string oldStatus, string? oldUpdatedAt, string? oldCompletedAt, string? oldCancelledAt, string? oldReopenedAt, UpdateTaskRequest request)
+    internal static UpdateValues BuildUpdatedValues(TaskItem old, UpdateTaskRequest request)
     {
-        var title = request.Title is null ? oldTitle : request.Title.Trim();
+        var title = request.Title is null ? old.Title : request.Title.Trim();
         if (string.IsNullOrWhiteSpace(title)) return UpdateValues.WithError("Task title cannot be empty.");
-        var description = request.Description is null ? oldDescription : request.Description.Trim();
+        var description = request.Description is null ? old.Description : request.Description.Trim();
         // Only values being changed are checked, so older long text never blocks a status change.
         if ((TooLong("Task title", request.Title is null ? "" : title, MaxTaskTitleLength)
             ?? TooLong("Description", request.Description is null ? "" : description, MaxTaskDescriptionLength)) is { } lengthError)
             return UpdateValues.WithError(lengthError);
-        var status = request.Status is null ? oldStatus : NormalizeStatus(request.Status);
+        var status = request.Status is null ? old.Status : NormalizeStatus(request.Status);
         if (status is null) return UpdateValues.WithError("Status must be Open, Done, or Cancelled.");
-        if (title == oldTitle && description == oldDescription && status == oldStatus) return new(title, description, status, oldUpdatedAt, oldCompletedAt, oldCancelledAt, oldReopenedAt, null);
+        var dueAt = old.DueAt;
+        if (request.DueAt is not null)
+        {
+            if (request.DueAt.Length == 0) dueAt = null;
+            else if (NormalizeTimestamp(request.DueAt) is { } normalized) dueAt = normalized;
+            else return UpdateValues.WithError("Due date must be a date and time with a UTC offset, such as 2026-12-15T23:59:00-05:00.");
+        }
+        var priority = request.Priority ?? old.Priority;
+        if (priority is < 0 or > MaxPriority) return UpdateValues.WithError($"Priority must be 0 (none) to {MaxPriority} (high).");
+        if (title == old.Title && description == old.Description && status == old.Status && dueAt == old.DueAt && priority == old.Priority)
+            return new(title, description, status, old.UpdatedAt, old.CompletedAt, old.CancelledAt, old.ReopenedAt, dueAt, priority, null);
         var now = DateTimeOffset.UtcNow.ToString("O");
-        var completedAt = oldCompletedAt; var cancelledAt = oldCancelledAt; var reopenedAt = oldReopenedAt;
-        if (status != oldStatus)
+        var completedAt = old.CompletedAt; var cancelledAt = old.CancelledAt; var reopenedAt = old.ReopenedAt;
+        if (status != old.Status)
         {
             if (status == "Done") completedAt = now;
             else if (status == "Cancelled") cancelledAt = now;
             else reopenedAt = now;
         }
-        return new(title, description, status, now, completedAt, cancelledAt, reopenedAt, null);
+        return new(title, description, status, now, completedAt, cancelledAt, reopenedAt, dueAt, priority, null);
     }
+    /// <summary>A timestamp with an offset (or Z) as UTC in round-trip form, the form every stored time uses; null if it is not one.</summary>
+    internal static string? NormalizeTimestamp(string value) =>
+        Regex.IsMatch(value, @"(?:Z|[+-]\d{2}:\d{2})$", RegexOptions.CultureInvariant)
+        && DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+            ? parsed.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) : null;
     internal static string? NormalizeStatus(string status) => status.ToLowerInvariant() switch { "open" => "Open", "done" => "Done", "cancelled" => "Cancelled", _ => null };
     internal static int IndentWidth(string indent) => indent.Sum(ch => ch == '\t' ? 4 : 1);
+    /// <summary>Reads a row of <see cref="ItemSelect"/>.</summary>
     internal static TaskItem ReadItem(SqliteDataReader reader)
     {
         var parentDisplayId = NullableString(reader, 3);
-        return new TaskItem(reader.GetInt64(0), reader.GetInt64(1), reader.GetString(2), parentDisplayId, parentDisplayId is not null, reader.GetString(4), reader.IsDBNull(5) ? string.Empty : reader.GetString(5), reader.GetString(6), reader.GetString(7), NullableString(reader, 8), NullableString(reader, 9), NullableString(reader, 10), NullableString(reader, 11), []);
+        var canvas = reader.IsDBNull(14) ? null
+            : new CanvasTaskInfo(reader.GetString(14), reader.GetString(15), reader.GetString(16), reader.GetString(17), reader.GetString(18));
+        return new TaskItem(reader.GetInt64(0), reader.GetInt64(1), reader.GetString(2), parentDisplayId, parentDisplayId is not null, reader.GetString(4), reader.IsDBNull(5) ? string.Empty : reader.GetString(5), reader.GetString(6), reader.GetString(7), NullableString(reader, 8), NullableString(reader, 9), NullableString(reader, 10), NullableString(reader, 11), NullableString(reader, 12), reader.GetInt32(13), canvas, []);
     }
     internal static string? NullableString(SqliteDataReader reader, int index) => reader.IsDBNull(index) ? null : reader.GetString(index);
     internal static TaskItem? GetItem(SqliteConnection connection, long listId, string displayId)
     {
-        using var command = Sql(connection, """
-            SELECT universal_id, list_id, display_id, parent_display_id, title, description, status,
-                   created_at, updated_at, completed_at, cancelled_at, reopened_at
-            FROM items WHERE list_id = $listId AND display_id = $displayId;
-            """, ("$listId", listId), ("$displayId", displayId));
+        using var command = Sql(connection, $"{ItemSelect} WHERE i.list_id = $listId AND i.display_id = $displayId;",
+            ("$listId", listId), ("$displayId", displayId));
         using var reader = command.ExecuteReader();
         return reader.Read() ? ReadItem(reader) : null;
     }
@@ -384,5 +471,5 @@ static class Store
 
 static class DatabaseSchema
 {
-    public const int Version = 1;
+    public const int Version = 2;
 }
