@@ -1,7 +1,7 @@
 > [!WARNING]
 > This project is fully vibecoded, probably inefficient, but it does what I wanted lol
 
-# TaskList v1.11.0
+# TaskList v1.11.1
 
 A small self-hosted task manager with recursive subtasks, multiple lists, due dates and priorities, lists that sync your Canvas assignments, search, backup/restore, and a Windows 95-style interface with Light/Dark themes.
 

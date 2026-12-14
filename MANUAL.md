@@ -1,7 +1,7 @@
 > [!WARNING]
 > This project is fully vibecoded, probably inefficient, but it does what I wanted lol
 
-# TaskList v1.11.0
+# TaskList v1.11.1
 
 TaskList is a small self-hosted task manager with recursive subtasks, multiple lists, due dates and priorities, lists that sync assignments from a Canvas calendar feed, search, ZIP backup/restore, scheduled automatic backups, Markdown import, archives, Universal-ID deep links, milestone celebrations, a Windows 95-style interface, persistent Light/Dark themes, authentication, PWA support, and an append-only task-state event log.
 
@@ -345,7 +345,7 @@ A list can sync assignments from a Canvas course calendar without a Canvas API t
 
 **Save** downloads the feed and syncs straight away, so a wrong link is reported in the dialog before anything is saved. After that TaskList syncs on the schedule, and **Sync Now** in Manage Lists syncs at once. Manage Lists shows each Canvas list's last sync time, or its last error. Archived lists do not sync.
 
-Each assignment in the feed becomes a root task in the list, with the assignment's title, description, and due date, and its course in the **Course** column. Canvas names assignments `event-assignment-…` in the feed; other calendar events, such as class meetings and office hours, are not added. A Canvas list adds a **Course** picker to the toolbar, to show one course at a time; other lists have neither.
+Each assignment in the feed becomes a root task in the list, with the assignment's title, description, and due date, and its course in the **Course** column. Canvas names assignments `event-assignment-…` in the feed; other calendar events, such as class meetings and office hours, are not added. A Canvas list adds a **Course** picker to the toolbar, to show one course at a time; other lists have neither. Long course names wrap in the picker's menu and show at most two lines in the Course column, with the full name on hover.
 
 A sync matches every assignment to its task by the feed's UID, so a task keeps its ID, priority, status, and subtasks across syncs. When Canvas changes an assignment's title, description, or due date, the task follows, unless you changed that field in TaskList: an edited title or due date stays as you set it. Priority and status belong to TaskList alone. An assignment that leaves the feed keeps its task. A Canvas task you delete or move to another list is never added again.
 
@@ -1305,7 +1305,12 @@ GitHub Actions (`.github/workflows/tests.yml`) builds TaskList and runs the Pyth
 
 ## Release notes
 
-Current release: **v1.11.0**.
+Current release: **v1.11.1**.
+
+### v1.11.1
+
+- The course picker's menu opens toward the left and wraps long Canvas course names, so they are no longer cut off at the window's edge; on a phone it is as wide as the picker. The picker shows a chosen name's full text on hover.
+- The Course column is wider and shows at most two lines of a course name on a computer, with the full name on hover, so long names no longer make every row tall. Phones still show the whole name.
 
 ### v1.11.0
 

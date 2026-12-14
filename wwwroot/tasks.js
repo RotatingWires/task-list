@@ -8,7 +8,8 @@ const TASK_ACTION_HOLD_MS = 800;
 
 const courseHeader = $('#courseHeader');
 const courseFilterField = $('#courseFilterField');
-const courseFilter = choiceMenu($('#courseFilter'), course => {
+const courseFilterButton = $('#courseFilter');
+const courseFilter = choiceMenu(courseFilterButton, course => {
   clearTaskSelection();
   setCurrentCourse(course);
   renderTasks();
@@ -105,6 +106,7 @@ function updateCourseFilter() {
   if (currentCourse && !courses.includes(currentCourse)) setCurrentCourse('');
   courseFilter.setChoices([['', 'All courses'], ...courses.map(course => [course, course])]);
   courseFilter.show(currentCourse, currentCourse || 'All courses');
+  courseFilterButton.title = currentCourse; // A long course name is cut short in the box.
 }
 
 export function renderTasks() {
@@ -222,8 +224,13 @@ function createTaskRow(item, depth) {
     titleCell.append(titleContent);
   }
 
-  const courseCell = el('td', '', item.canvas?.course ?? '');
+  const courseCell = el('td');
   courseCell.dataset.label = 'Course';
+  if (item.canvas) {
+    const course = el('span', 'task-course', item.canvas.course);
+    course.title = item.canvas.course;
+    courseCell.append(course);
+  }
 
   const dueCell = el('td', 'task-due');
   dueCell.dataset.label = 'Due';
