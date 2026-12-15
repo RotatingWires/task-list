@@ -295,6 +295,18 @@ select {
   border-radius: 0;
   outline: none;
 }
+/* Safari on iPhone draws date fields at its own minimum width, ignoring the column (Edit Task's Due box ran under
+   Priority). Without its native look the field takes the width it is given and keeps its date picker. */
+input[type="date"],
+input[type="datetime-local"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  /* The height of the text boxes and combo boxes beside it, one line plus padding and borders, which also keeps an
+     empty one from collapsing. */
+  height: calc(1.15em + 16px);
+}
+input::-webkit-date-and-time-value { text-align: left; }
 
 /* Phones zoom into a text box whose text is under 16px, so touch screens get 16px boxes; the rest of the page keeps
    its size. */
@@ -652,6 +664,9 @@ input.retro-check:focus-visible { outline: 1px dotted var(--ink); outline-offset
   }
   .titlebar { margin: 0; }
   .toolbar { align-items: stretch; }
+  /* Side-by-side dialog fields (Due and Priority, Sync every and Term start) stack on a phone, where a date and time
+     needs the full width. */
+  .field-row > div { flex-basis: 100%; }
   /* On a phone the course picker has its own row, and its menu is as wide as the picker. */
   .course-filter { flex: 1 1 100%; }
   .course-filter .menu-dropdown { max-width: 100%; }

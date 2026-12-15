@@ -1,7 +1,7 @@
 > [!WARNING]
 > This project is fully vibecoded, probably inefficient, but it does what I wanted lol
 
-# TaskList v1.11.1
+# TaskList v1.11.2
 
 TaskList is a small self-hosted task manager with recursive subtasks, multiple lists, due dates and priorities, lists that sync assignments from a Canvas calendar feed, search, ZIP backup/restore, scheduled automatic backups, Markdown import, archives, Universal-ID deep links, milestone celebrations, a Windows 95-style interface, persistent Light/Dark themes, authentication, PWA support, and an append-only task-state event log.
 
@@ -1305,7 +1305,11 @@ GitHub Actions (`.github/workflows/tests.yml`) builds TaskList and runs the Pyth
 
 ## Release notes
 
-Current release: **v1.11.1**.
+Current release: **v1.11.2**.
+
+### v1.11.2
+
+- On iPhone, Edit Task's Due box no longer runs under the Priority box: date boxes take the width they are given and the height of the other boxes, and side-by-side dialog fields (Due and Priority, Sync every and Term start) stack on a phone.
 
 ### v1.11.1
 
