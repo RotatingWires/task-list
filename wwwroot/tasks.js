@@ -85,15 +85,19 @@ function isCanvasList() {
 
 /**
  * The root tasks to show: the current view, narrowed to the chosen course on a Canvas list, High priority first, then
- * the nearest due date, then the server's order (newest task first). Subtasks stay in their own order.
+ * Open tasks by the nearest due date, then finished tasks by the latest due date (so a Canvas list's past assignments
+ * read newest first), then tasks without a due date in the server's order (newest task first). Subtasks stay in their
+ * own order.
  */
 export function tasksForCurrentView() {
   let visible = tasks;
   if (currentView === 'open') visible = visible.filter(task => task.status === 'Open');
   else if (currentView === 'done') visible = visible.filter(task => task.status === 'Done');
   if (currentCourse && isCanvasList()) visible = visible.filter(task => task.canvas?.course === currentCourse);
-  const due = task => task.dueAt ? Date.parse(task.dueAt) : Infinity;
-  return visible.toSorted((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || due(a) - due(b));
+  const group = task => !task.dueAt ? 2 : task.status === 'Open' ? 0 : 1;
+  const byDue = (a, b) => group(a) === 0 ? Date.parse(a.dueAt) - Date.parse(b.dueAt)
+    : group(a) === 1 ? Date.parse(b.dueAt) - Date.parse(a.dueAt) : 0;
+  return visible.toSorted((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || group(a) - group(b) || byDue(a, b));
 }
 
 /** The course picker lists the courses of the current Canvas list's tasks, and is hidden for other lists. */

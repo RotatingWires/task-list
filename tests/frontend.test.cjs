@@ -224,6 +224,17 @@ test('roots sort High priority first, then the nearest due date, then newest fir
   assert.deepEqual(f.json('tasks.map(task=>task.universalId)'), [5, 4, 3, 2, 1, 6]);
 });
 
+test('in All, finished tasks with due dates follow Open ones, latest due first', () => {
+  const f = fixture(['app.js', 'tasks.js', 'bulk.js']);
+  f.context.payload = [task(1, { status: 'Done', dueAt: '2026-09-01T05:00:00.0000000Z' }),
+    task(2, { dueAt: '2026-12-30T05:00:00.0000000Z' }), task(3, { status: 'Cancelled', dueAt: '2026-11-01T05:00:00.0000000Z' }),
+    task(4, { dueAt: '2026-12-20T05:00:00.0000000Z' }), task(5, { status: 'Done', dueAt: '2026-10-01T05:00:00.0000000Z' }), task(6)];
+  f.run("tasks=payload; currentView='all';");
+  assert.deepEqual(f.json('tasksForCurrentView().map(task=>task.universalId)'), [4, 2, 3, 5, 1, 6]);
+  f.run("currentView='done';");
+  assert.deepEqual(f.json('tasksForCurrentView().map(task=>task.universalId)'), [5, 1]);
+});
+
 test('the course picker narrows only a Canvas list', () => {
   const f = fixture(['app.js', 'tasks.js', 'bulk.js']);
   f.context.payload = [task(2, { canvas: { course: 'BIO 201' } }), task(1, { canvas: { course: 'CS 150' } }), task(3)];

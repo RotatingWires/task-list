@@ -1,7 +1,7 @@
 > [!WARNING]
 > This project is fully vibecoded, probably inefficient, but it does what I wanted lol
 
-# TaskList v1.11.2
+# TaskList v1.11.3
 
 TaskList is a small self-hosted task manager with recursive subtasks, multiple lists, due dates and priorities, lists that sync assignments from a Canvas calendar feed, search, ZIP backup/restore, scheduled automatic backups, Markdown import, archives, Universal-ID deep links, milestone celebrations, a Windows 95-style interface, persistent Light/Dark themes, authentication, PWA support, and an append-only task-state event log.
 
@@ -330,7 +330,7 @@ On mouse/trackpad devices, task rows highlight on real hover so the controls at 
 
 Any task or subtask can have a due date and a priority (None, Low, Medium, or High). Click the task to set them in **Edit Task**, or use the **Priority** choices at the bottom of its ▼ menu. Clearing the Due box removes the due date.
 
-The task table has **Due** and **Priority** columns. A due date shows its day and time with how far away it is ("tomorrow", "in 3 days"); an Open task past its due date shows it in red. Root tasks are listed High priority first, then by the nearest due date (tasks without one last), then newest first as before; a list with no priorities or due dates keeps its old order. Subtasks stay in their own order under their parent. On a phone the Course, Due, and Priority lines appear only when a task has them.
+The task table has **Due** and **Priority** columns. A due date shows its day and time with how far away it is ("tomorrow", "in 3 days"); an Open task past its due date shows it in red. Root tasks are listed High priority first, then Open tasks by the nearest due date, then Done and Cancelled tasks by the latest due date (so a Canvas list's past assignments read newest first in All and Done), then tasks without a due date, newest first as before; a list with no priorities or due dates keeps its old order. Subtasks stay in their own order under their parent. On a phone the Course, Due, and Priority lines appear only when a task has them.
 
 ## Canvas lists
 
@@ -1305,7 +1305,11 @@ GitHub Actions (`.github/workflows/tests.yml`) builds TaskList and runs the Pyth
 
 ## Release notes
 
-Current release: **v1.11.2**.
+Current release: **v1.11.3**.
+
+### v1.11.3
+
+- In All and Done, finished tasks with due dates are listed latest due first, after the Open ones, so a Canvas list no longer shows its oldest assignments at the top. Open tasks still come nearest due first.
 
 ### v1.11.2
 
